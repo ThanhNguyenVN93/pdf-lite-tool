@@ -1,6 +1,7 @@
 using Guna.UI2.WinForms;
 using PdfiumViewer;
 using PdfSharp.Drawing;
+using System.Drawing.Imaging;
 using Tesseract;
 using SharpPdfDocument = PdfSharp.Pdf.PdfDocument;
 using SharpPdfReader = PdfSharp.Pdf.IO.PdfReader;
@@ -80,6 +81,25 @@ public partial class MainForm : Form
 
     private readonly string? _startupFilePath;
 
+    // ---------------------------------------------------------------
+    // Tab tài liệu (giống SumatraPDF): mỗi tệp mở trong một tab riêng.
+    // ---------------------------------------------------------------
+    private sealed class DocTab
+    {
+        public PdfDocument Document = null!;
+        public string FilePath = "";
+        public int PageCount;
+        public int SelectedPage;
+        public float Zoom = 1f;
+        public PdfRotation Rotation = PdfRotation.Rotate0;
+        public readonly Dictionary<int, string> OcrTextCache = new();
+        public string DisplayName => Path.GetFileName(FilePath);
+    }
+
+    private readonly List<DocTab> _tabs = new();
+    private int _activeTabIndex = -1;
+    private FlowLayoutPanel _tabStripFlow = null!;
+
     private static readonly string RecentFilesPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PdfLiteTool", "recent.json");
     private const int MaxRecentFiles = 10;
@@ -101,25 +121,34 @@ public partial class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
         };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // menu
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // toolbar
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // tab strip
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // body
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // status bar
         Controls.Add(root);
 
         root.Controls.Add(BuildMenuBar(), 0, 0);
         root.Controls.Add(BuildToolbar(), 0, 1);
-        root.Controls.Add(BuildBody(), 0, 2);
-        root.Controls.Add(BuildStatusBar(), 0, 3);
+        root.Controls.Add(BuildTabStrip(), 0, 2);
+        root.Controls.Add(BuildBody(), 0, 3);
+        root.Controls.Add(BuildStatusBar(), 0, 4);
 
-        FormClosed += (_, _) => _document?.Dispose();
+        FormClosed += (_, _) =>
+        {
+            foreach (var tab in _tabs) tab.Document.Dispose();
+        };
+
+        KeyPreview = true;
+        KeyDown += MainForm_KeyDown;
 
         UpdateOcrVisualState();
         RenderCurrentPage();
         UpdateDocumentProperties();
         UpdateStatusBar();
+        RebuildTabStrip();
 
         if (!string.IsNullOrEmpty(_startupFilePath) && File.Exists(_startupFilePath))
         {
@@ -127,6 +156,200 @@ public partial class MainForm : Form
         }
 
         EnableDragDropEverywhere(this);
+    }
+
+    private void MainForm_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Control && e.KeyCode == Keys.Tab)
+        {
+            if (_tabs.Count > 1)
+            {
+                var dir = e.Shift ? -1 : 1;
+                var next = (_activeTabIndex + dir + _tabs.Count) % _tabs.Count;
+                ActivateTab(next);
+            }
+            e.Handled = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.W)
+        {
+            if (_activeTabIndex >= 0) CloseTab(_activeTabIndex);
+            e.Handled = true;
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Tab strip: hiển thị các tệp đang mở, giống tab trình duyệt/SumatraPDF.
+    // ---------------------------------------------------------------
+    private Panel BuildTabStrip()
+    {
+        var host = new Panel { Dock = DockStyle.Fill, Height = 34, BackColor = ToolbarBgColor };
+        host.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor });
+
+        _tabStripFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoScroll = true,
+            BackColor = Color.Transparent,
+            Padding = new Padding(6, 3, 6, 2),
+        };
+        host.Controls.Add(_tabStripFlow);
+        _tabStripFlow.BringToFront();
+
+        return host;
+    }
+
+    private void RebuildTabStrip()
+    {
+        _tabStripFlow.SuspendLayout();
+        _tabStripFlow.Controls.Clear();
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            _tabStripFlow.Controls.Add(MakeTabChip(i));
+        }
+        _tabStripFlow.ResumeLayout();
+    }
+
+    private Guna2Panel MakeTabChip(int index)
+    {
+        var tab = _tabs[index];
+        var active = index == _activeTabIndex;
+
+        var chip = new Guna2Panel
+        {
+            Height = 28,
+            AutoSize = true,
+            Padding = new Padding(10, 0, 8, 0),
+            Margin = new Padding(0, 0, 4, 0),
+            BorderRadius = 6,
+            BorderThickness = active ? 1 : 0,
+            BorderColor = AccentColor,
+            BackColor = active ? Color.White : Color.Transparent,
+            Cursor = Cursors.Hand,
+        };
+
+        var flow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+        };
+
+        var nameLabel = new Label
+        {
+            Text = TruncateTabName(tab.DisplayName),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8.5f, active ? FontStyle.Bold : FontStyle.Regular),
+            ForeColor = active ? TextColor : RowLabelColor,
+            Margin = new Padding(0, 6, 8, 0),
+            Cursor = Cursors.Hand,
+        };
+        var closeLabel = new Label
+        {
+            Text = "✕",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8f),
+            ForeColor = MutedTextColor,
+            Margin = new Padding(0, 6, 0, 0),
+            Cursor = Cursors.Hand,
+        };
+
+        flow.Controls.Add(nameLabel);
+        flow.Controls.Add(closeLabel);
+        chip.Controls.Add(flow);
+
+        void Activate() => ActivateTab(index);
+        chip.Click += (_, _) => Activate();
+        nameLabel.Click += (_, _) => Activate();
+        new ToolTip().SetToolTip(nameLabel, tab.FilePath);
+
+        closeLabel.Click += (_, _) => CloseTab(index);
+        closeLabel.MouseEnter += (_, _) => closeLabel.ForeColor = Color.Firebrick;
+        closeLabel.MouseLeave += (_, _) => closeLabel.ForeColor = MutedTextColor;
+        new ToolTip().SetToolTip(closeLabel, "Đóng tab (Ctrl+W)");
+
+        return chip;
+    }
+
+    private static string TruncateTabName(string name) => name.Length > 24 ? name[..21] + "..." : name;
+
+    /// <summary>Lưu trạng thái xem (trang/zoom/xoay) của tab đang hoạt động trước khi chuyển tab.</summary>
+    private void SyncActiveTabFields()
+    {
+        if (_activeTabIndex < 0 || _activeTabIndex >= _tabs.Count) return;
+        var tab = _tabs[_activeTabIndex];
+        tab.PageCount = _pageCount;
+        tab.SelectedPage = _selectedPage;
+        tab.Zoom = _zoom;
+        tab.Rotation = _rotation;
+        tab.OcrTextCache.Clear();
+        foreach (var kv in _ocrTextCache) tab.OcrTextCache[kv.Key] = kv.Value;
+    }
+
+    private void ActivateTab(int index)
+    {
+        if (index < 0 || index >= _tabs.Count || index == _activeTabIndex) return;
+        SyncActiveTabFields();
+
+        _activeTabIndex = index;
+        var tab = _tabs[index];
+        _document = tab.Document;
+        _filePath = tab.FilePath;
+        _pageCount = tab.PageCount;
+        _selectedPage = tab.SelectedPage;
+        _zoom = tab.Zoom;
+        _rotation = tab.Rotation;
+        _ocrTextCache.Clear();
+        foreach (var kv in tab.OcrTextCache) _ocrTextCache[kv.Key] = kv.Value;
+
+        RebuildTabStrip();
+        RebuildThumbnails();
+        RenderCurrentPage();
+        UpdateDocumentProperties();
+        UpdateStatusBar();
+        Text = $"PDF-lite Tool — {Path.GetFileName(_filePath)}";
+    }
+
+    private void CloseTab(int index)
+    {
+        if (index < 0 || index >= _tabs.Count) return;
+        var closingActive = index == _activeTabIndex;
+
+        _tabs[index].Document.Dispose();
+        _tabs.RemoveAt(index);
+
+        if (_tabs.Count == 0)
+        {
+            _activeTabIndex = -1;
+            _document = null;
+            _filePath = null;
+            _pageCount = 0;
+            _selectedPage = 0;
+            _zoom = 1f;
+            _rotation = PdfRotation.Rotate0;
+            _ocrTextCache.Clear();
+            Text = "PDF-lite Tool";
+            RebuildTabStrip();
+            RebuildThumbnails();
+            RenderCurrentPage();
+            UpdateDocumentProperties();
+            UpdateStatusBar();
+            return;
+        }
+
+        if (closingActive)
+        {
+            var newIndex = Math.Min(index, _tabs.Count - 1);
+            _activeTabIndex = -1; // tab vừa đóng đã dispose, không lưu lại trạng thái cũ
+            ActivateTab(newIndex);
+        }
+        else
+        {
+            if (index < _activeTabIndex) _activeTabIndex--;
+            RebuildTabStrip();
+        }
     }
 
     /// <summary>Bật kéo-thả tệp PDF trên toàn bộ cửa sổ (Form + mọi control con).</summary>
@@ -892,16 +1115,40 @@ public partial class MainForm : Form
     {
         try
         {
-            var doc = PdfDocument.Load(path);
-            _document?.Dispose();
-            _document = doc;
-            _filePath = path;
-            _pageCount = doc.PageCount;
-            _selectedPage = _pageCount > 0 ? 1 : 0;
-            _rotation = PdfRotation.Rotate0;
-            _zoom = 1f;
+            var existingIndex = _tabs.FindIndex(t => string.Equals(t.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            if (existingIndex >= 0)
+            {
+                ActivateTab(existingIndex);
+                AddRecentFile(path);
+                return;
+            }
+
+            var doc = LoadPdfWithPasswordRetry(path);
+            if (doc == null) return;
+
+            SyncActiveTabFields();
+
+            var tab = new DocTab
+            {
+                Document = doc,
+                FilePath = path,
+                PageCount = doc.PageCount,
+                SelectedPage = doc.PageCount > 0 ? 1 : 0,
+                Zoom = 1f,
+                Rotation = PdfRotation.Rotate0,
+            };
+            _tabs.Add(tab);
+            _activeTabIndex = _tabs.Count - 1;
+
+            _document = tab.Document;
+            _filePath = tab.FilePath;
+            _pageCount = tab.PageCount;
+            _selectedPage = tab.SelectedPage;
+            _rotation = tab.Rotation;
+            _zoom = tab.Zoom;
             _ocrTextCache.Clear();
 
+            RebuildTabStrip();
             RebuildThumbnails();
             RenderCurrentPage();
             UpdateDocumentProperties();
@@ -915,6 +1162,68 @@ public partial class MainForm : Form
         }
     }
 
+    private PdfDocument? LoadPdfWithPasswordRetry(string path)
+    {
+        try
+        {
+            return PdfDocument.Load(path);
+        }
+        catch (PdfException ex) when (ex.Error == PdfError.PasswordProtected)
+        {
+            string? errorMessage = null;
+            while (true)
+            {
+                var password = PromptForOpenPassword(Path.GetFileName(path), errorMessage);
+                if (password == null) return null;
+
+                try
+                {
+                    return PdfDocument.Load(path, password);
+                }
+                catch (PdfException retryEx) when (retryEx.Error == PdfError.PasswordProtected)
+                {
+                    errorMessage = "Mật khẩu không đúng. Vui lòng thử lại.";
+                }
+            }
+        }
+    }
+
+    private string? PromptForOpenPassword(string fileName, string? errorMessage)
+    {
+        using var dlg = new Form
+        {
+            Text = "Tệp PDF có mật khẩu",
+            Width = 380,
+            Height = errorMessage == null ? 180 : 210,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
+        layout.Controls.Add(new Label { Text = $"Tệp \"{fileName}\" được bảo vệ bằng mật khẩu.\nNhập mật khẩu để mở:", AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
+        var passwordBox = new TextBox { Dock = DockStyle.Top, UseSystemPasswordChar = true, Margin = new Padding(0, 0, 0, 8) };
+        layout.Controls.Add(passwordBox);
+        if (errorMessage != null)
+        {
+            layout.Controls.Add(new Label { Text = errorMessage, AutoSize = true, ForeColor = Color.Firebrick, Margin = new Padding(0, 0, 0, 8) });
+        }
+
+        var buttonPanel = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
+        var cancelBtn = new Button { Text = "Huỷ", DialogResult = DialogResult.Cancel };
+        var okBtn = new Button { Text = "Mở tệp", DialogResult = DialogResult.OK };
+        buttonPanel.Controls.Add(cancelBtn);
+        buttonPanel.Controls.Add(okBtn);
+        layout.Controls.Add(buttonPanel);
+
+        dlg.Controls.Add(layout);
+        dlg.AcceptButton = okBtn;
+        dlg.CancelButton = cancelBtn;
+
+        return dlg.ShowDialog(this) == DialogResult.OK ? passwordBox.Text : null;
+    }
+
     private void ConvertImagesToPdf()
     {
         using var openDlg = new OpenFileDialog
@@ -925,6 +1234,9 @@ public partial class MainForm : Form
         };
         if (openDlg.ShowDialog(this) != DialogResult.OK) return;
         if (openDlg.FileNames.Length == 0) return;
+
+        var orderedPaths = PromptForImageOrder(openDlg.FileNames);
+        if (orderedPaths == null) return;
 
         using var saveDlg = new SaveFileDialog
         {
@@ -937,7 +1249,7 @@ public partial class MainForm : Form
         try
         {
             using var output = new SharpPdfDocument();
-            foreach (var imgPath in openDlg.FileNames)
+            foreach (var imgPath in orderedPaths)
             {
                 using var img = XImage.FromFile(imgPath);
                 var page = output.AddPage();
@@ -948,12 +1260,137 @@ public partial class MainForm : Form
             }
             output.Save(saveDlg.FileName);
 
-            MessageBox.Show(this, $"Đã tạo PDF từ {openDlg.FileNames.Length} ảnh:\n{saveDlg.FileName}", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, $"Đã tạo PDF từ {orderedPaths.Length} ảnh:\n{saveDlg.FileName}", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, $"Chuyển ảnh sang PDF thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private string[]? PromptForImageOrder(string[] filePaths)
+    {
+        var items = new List<string>(filePaths);
+
+        using var dlg = new Form
+        {
+            Text = "Xem trước và sắp xếp ảnh",
+            Width = 720,
+            Height = 520,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+
+        var listBox = new ListBox
+        {
+            Dock = DockStyle.Left,
+            Width = 260,
+            IntegralHeight = false,
+        };
+
+        var previewBox = new PictureBox
+        {
+            Dock = DockStyle.Fill,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BackColor = Color.Black,
+        };
+
+        void UpdatePreview()
+        {
+            previewBox.Image?.Dispose();
+            previewBox.Image = null;
+            if (listBox.SelectedIndex >= 0 && listBox.SelectedIndex < items.Count)
+            {
+                try { previewBox.Image = Image.FromFile(items[listBox.SelectedIndex]); }
+                catch { /* bỏ qua nếu không đọc được ảnh để xem trước */ }
+            }
+        }
+
+        void RefreshList(int selectIndex)
+        {
+            listBox.Items.Clear();
+            foreach (var path in items) listBox.Items.Add(Path.GetFileName(path));
+            if (items.Count > 0) listBox.SelectedIndex = Math.Max(0, Math.Min(selectIndex, items.Count - 1));
+        }
+
+        listBox.SelectedIndexChanged += (_, _) => UpdatePreview();
+
+        var buttonColumn = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            Width = 120,
+            FlowDirection = FlowDirection.TopDown,
+            Padding = new Padding(8),
+        };
+        var upBtn = new Button { Text = "↑ Lên", Width = 100 };
+        var downBtn = new Button { Text = "↓ Xuống", Width = 100, Margin = new Padding(0, 8, 0, 0) };
+        var removeBtn = new Button { Text = "Xoá", Width = 100, Margin = new Padding(0, 8, 0, 0) };
+        upBtn.Click += (_, _) =>
+        {
+            var i = listBox.SelectedIndex;
+            if (i > 0)
+            {
+                (items[i - 1], items[i]) = (items[i], items[i - 1]);
+                RefreshList(i - 1);
+            }
+        };
+        downBtn.Click += (_, _) =>
+        {
+            var i = listBox.SelectedIndex;
+            if (i >= 0 && i < items.Count - 1)
+            {
+                (items[i + 1], items[i]) = (items[i], items[i + 1]);
+                RefreshList(i + 1);
+            }
+        };
+        removeBtn.Click += (_, _) =>
+        {
+            var i = listBox.SelectedIndex;
+            if (i < 0) return;
+            if (items.Count <= 1)
+            {
+                MessageBox.Show(dlg, "Phải còn ít nhất 1 ảnh.", "Xem trước ảnh", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            items.RemoveAt(i);
+            RefreshList(Math.Min(i, items.Count - 1));
+        };
+        buttonColumn.Controls.Add(upBtn);
+        buttonColumn.Controls.Add(downBtn);
+        buttonColumn.Controls.Add(removeBtn);
+
+        var bottomPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 48,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(8),
+        };
+        var cancelBtn = new Button { Text = "Huỷ", DialogResult = DialogResult.Cancel };
+        var okBtn = new Button { Text = "Tạo PDF", DialogResult = DialogResult.OK };
+        bottomPanel.Controls.Add(cancelBtn);
+        bottomPanel.Controls.Add(okBtn);
+
+        dlg.Controls.Add(previewBox);
+        dlg.Controls.Add(buttonColumn);
+        dlg.Controls.Add(listBox);
+        dlg.Controls.Add(bottomPanel);
+        dlg.AcceptButton = okBtn;
+        dlg.CancelButton = cancelBtn;
+
+        RefreshList(0);
+
+        try
+        {
+            var result = dlg.ShowDialog(this);
+            return result == DialogResult.OK ? items.ToArray() : null;
+        }
+        finally
+        {
+            previewBox.Image?.Dispose();
         }
     }
 
@@ -1238,6 +1675,9 @@ public partial class MainForm : Form
             return;
         }
 
+        var quality = PromptForImageQuality();
+        if (quality == null) return;
+
         using var saveDlg = new SaveFileDialog
         {
             Filter = "Tệp PDF (*.pdf)|*.pdf",
@@ -1251,14 +1691,40 @@ public partial class MainForm : Form
             using var src = SharpPdfReader.Open(_filePath, SharpPdfOpenMode.Modify);
             src.Options.CompressContentStreams = true;
             src.Options.NoCompression = false;
+
+            var imagesRecompressed = 0;
+            foreach (var page in src.Pages)
+            {
+                var resources = page.Elements.GetDictionary("/Resources");
+                var xObjects = resources?.Elements.GetDictionary("/XObject");
+                if (xObjects == null) continue;
+
+                foreach (var key in xObjects.Elements.Keys.ToList())
+                {
+                    var xObject = xObjects.Elements.GetDictionary(key);
+                    if (xObject == null || !IsJpegImage(xObject)) continue;
+
+                    var original = xObject.Stream.Value;
+                    var recompressed = RecompressJpeg(original, quality.Value);
+                    if (recompressed != null && recompressed.Length < original.Length)
+                    {
+                        xObject.Stream.Value = recompressed;
+                        xObject.Elements.SetInteger("/Length", recompressed.Length);
+                        imagesRecompressed++;
+                    }
+                }
+            }
+
             src.Save(saveDlg.FileName);
 
             var before = new FileInfo(_filePath).Length;
             var after = new FileInfo(saveDlg.FileName).Length;
+            var imageNote = imagesRecompressed > 0
+                ? $" Đã nén lại {imagesRecompressed} ảnh JPEG với chất lượng {quality}%."
+                : " Không tìm thấy ảnh JPEG nào để nén sâu hơn (ảnh PNG/bitmap chưa được hỗ trợ nén sâu).";
             MessageBox.Show(
                 this,
-                $"Đã lưu bản nén: {FormatFileSize(before)} → {FormatFileSize(after)}.\n" +
-                "Lưu ý: chỉ nén lại luồng dữ liệu PDF; nếu tệp chủ yếu chứa ảnh độ phân giải cao, dung lượng giảm có thể không đáng kể (nén ảnh sâu hơn sẽ bổ sung sau).",
+                $"Đã lưu bản nén: {FormatFileSize(before)} → {FormatFileSize(after)}.\n{imageNote}",
                 "Nén PDF",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -1267,6 +1733,77 @@ public partial class MainForm : Form
         {
             MessageBox.Show(this, $"Nén PDF thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private static bool IsJpegImage(PdfSharp.Pdf.PdfDictionary xObject)
+    {
+        if (xObject.Elements.GetName("/Subtype") != "/Image") return false;
+        return xObject.Elements.GetName("/Filter") == "/DCTDecode";
+    }
+
+    private static byte[]? RecompressJpeg(byte[] original, int quality)
+    {
+        try
+        {
+            using var inputStream = new MemoryStream(original);
+            using var image = Image.FromStream(inputStream);
+            var jpegEncoder = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+            if (jpegEncoder == null) return null;
+
+            using var encoderParams = new EncoderParameters(1);
+            encoderParams.Param[0] = new EncoderParameter(Encoder.Quality, (long)quality);
+            using var outputStream = new MemoryStream();
+            image.Save(outputStream, jpegEncoder, encoderParams);
+            return outputStream.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private int? PromptForImageQuality()
+    {
+        using var dlg = new Form
+        {
+            Text = "Nén PDF",
+            Width = 400,
+            Height = 200,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
+        layout.Controls.Add(new Label
+        {
+            Text = "Chất lượng ảnh JPEG sau khi nén (10–95%):\nGiá trị càng thấp, dung lượng càng giảm nhưng ảnh càng mờ hơn.",
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 8),
+        });
+        var qualityUpDown = new NumericUpDown
+        {
+            Minimum = 10,
+            Maximum = 95,
+            Value = 60,
+            Width = 100,
+            Margin = new Padding(0, 0, 0, 12),
+        };
+        layout.Controls.Add(qualityUpDown);
+
+        var buttonPanel = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
+        var cancelBtn = new Button { Text = "Huỷ", DialogResult = DialogResult.Cancel };
+        var okBtn = new Button { Text = "Nén PDF", DialogResult = DialogResult.OK };
+        buttonPanel.Controls.Add(cancelBtn);
+        buttonPanel.Controls.Add(okBtn);
+        layout.Controls.Add(buttonPanel);
+
+        dlg.Controls.Add(layout);
+        dlg.AcceptButton = okBtn;
+        dlg.CancelButton = cancelBtn;
+
+        return dlg.ShowDialog(this) == DialogResult.OK ? (int)qualityUpDown.Value : null;
     }
 
     private void EncryptPdf()
