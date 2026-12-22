@@ -10,13 +10,15 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
 ### Tính năng
 
 - **Xem PDF thật** qua PDFium: cuộn trang, phóng to/thu nhỏ, xoay trang, xem trước thumbnail từng trang, xem thuộc tính tài liệu.
+- **Mở nhiều tab kiểu SumatraPDF**: mỗi tệp mở trong một tab riêng, giữ riêng trang/zoom/xoay/cache OCR của từng tab; đóng tab tự chuyển sang tab lân cận; hỗ trợ `Ctrl+Tab` (chuyển tab) và `Ctrl+W` (đóng tab).
+- **Mở PDF có mật khẩu**: nếu tệp bị khoá, ứng dụng sẽ hỏi mật khẩu để mở, báo lỗi và cho thử lại nếu nhập sai.
 - **Gộp PDF**: chọn nhiều tệp PDF, gộp thành một tệp duy nhất theo thứ tự chọn.
 - **Tách trang**: tách mỗi trang của tệp đang mở thành các tệp PDF riêng lẻ.
 - **Trích trang**: trích một khoảng trang tuỳ chọn (ví dụ `1-3,5`) ra tệp mới.
 - **Sắp xếp lại trang**: kéo thả/di chuyển thứ tự trang bằng danh sách xem trước thumbnail, lưu thành tệp mới.
 - **Lưu**: lưu lại tệp đang mở, áp dụng góc xoay đã chỉnh vào từng trang.
 - **Watermark**: chèn watermark chữ tuỳ chỉnh, xoay chéo, mờ, lên mọi trang.
-- **Nén PDF**: giảm dung lượng tệp bằng cách nén lại nội dung stream.
+- **Nén PDF**: giảm dung lượng tệp bằng cách nén lại nội dung stream, đồng thời nén lại các ảnh JPEG nhúng trong tệp với chất lượng tuỳ chọn (10–95%) để giảm dung lượng sâu hơn.
 - **In + Xem trước**: dùng hộp thoại in chuẩn của Windows kèm xem trước trước khi in.
 - **OCR (Tesseract)**: nhận dạng văn bản trên trang đang xem, hỗ trợ tiếng Việt và tiếng Anh, hiển thị độ tin cậy, cho phép lưu kết quả ra tệp `.txt`.
   - Tiền xử lý ảnh bằng OpenCvSharp trước khi nhận dạng, có thể bật/tắt từng bước:
@@ -27,7 +29,7 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
 - **Tạo PDF có thể tìm kiếm**: OCR toàn bộ tài liệu rồi nhúng một lớp văn bản ẩn (có thể chọn/tìm kiếm) đè lên nội dung trang gốc, lưu thành tệp PDF mới — có thanh tiến trình cho tài liệu nhiều trang.
 - **Kéo-thả mở tệp + Tệp gần đây**: kéo tệp PDF thả vào cửa sổ để mở ngay; danh sách tệp đã mở gần đây được lưu lại và hiện trong menu *Tệp → Tệp gần đây*.
 - **Đặt mật khẩu PDF**: mã hoá tệp bằng mật khẩu mở tệp (yêu cầu nhập + xác nhận mật khẩu), lưu thành tệp PDF mới.
-- **Ảnh → PDF**: chọn một hoặc nhiều ảnh (jpg, png, bmp, tiff, gif) theo đúng thứ tự để chuyển thành một tệp PDF, mỗi ảnh một trang theo kích thước gốc.
+- **Ảnh → PDF**: chọn một hoặc nhiều ảnh (jpg, png, bmp, tiff, gif), xem trước và sắp xếp lại/xoá ảnh trước khi tạo, chuyển thành một tệp PDF với mỗi ảnh một trang theo kích thước gốc.
 
 ### Công nghệ sử dụng
 
@@ -61,13 +63,15 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
 ### Features
 
 - **Real PDF viewing** via PDFium: page scrolling, zoom, rotate, thumbnail preview per page, document properties panel.
+- **SumatraPDF-style tabs**: each file opens in its own tab, keeping its own page/zoom/rotation/OCR cache; closing a tab auto-switches to the neighboring one; supports `Ctrl+Tab` (switch tabs) and `Ctrl+W` (close tab).
+- **Open password-protected PDFs**: prompts for a password when a file is locked, shows an error and lets you retry on a wrong password.
 - **Merge PDFs**: combine multiple selected PDF files into one, in the chosen order.
 - **Split pages**: split every page of the open file into separate single-page PDF files.
 - **Extract pages**: extract a custom page range (e.g. `1-3,5`) into a new file.
 - **Reorder pages**: reorder pages via a thumbnail-preview list, save as a new file.
 - **Save**: re-save the open file, baking in any applied page rotation.
 - **Watermark**: add a custom, diagonal, semi-transparent text watermark to every page.
-- **Compress PDF**: reduce file size by recompressing content streams.
+- **Compress PDF**: reduce file size by recompressing content streams, and re-encode embedded JPEG images at a chosen quality (10–95%) for deeper compression.
 - **Print + Preview**: standard Windows print dialog with print preview.
 - **OCR (Tesseract)**: recognize text on the current page, supports Vietnamese and English, shows confidence score, lets you save the result as `.txt`.
   - Image preprocessing via OpenCvSharp before recognition, each step independently toggleable:
@@ -78,7 +82,7 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
 - **Searchable PDF**: OCRs the whole document and embeds an invisible, selectable/searchable text layer over the original page content, saved as a new PDF file — with a progress indicator for multi-page documents.
 - **Drag & drop + Recent files**: drag a PDF file onto the window to open it instantly; a list of recently opened files is kept and shown under *File → Recent files*.
 - **PDF password protection**: encrypts a file with an open password (with password confirmation), saved as a new PDF file.
-- **Images → PDF**: select one or more images (jpg, png, bmp, tiff, gif) in order to convert them into a single PDF, one page per image at its native size.
+- **Images → PDF**: select one or more images (jpg, png, bmp, tiff, gif), preview and reorder/remove them before converting into a single PDF, one page per image at its native size.
 
 ### Tech stack
 
