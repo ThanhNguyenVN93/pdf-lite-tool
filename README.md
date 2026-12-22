@@ -27,9 +27,12 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
     - **Khử bóng** — làm đều ánh sáng, loại bỏ vùng tối/bóng đổ trên trang.
     - **Nhị phân hóa** — tăng độ tương phản chữ/nền bằng adaptive threshold.
 - **Tạo PDF có thể tìm kiếm**: OCR toàn bộ tài liệu rồi nhúng một lớp văn bản ẩn (có thể chọn/tìm kiếm) đè lên nội dung trang gốc, lưu thành tệp PDF mới — có thanh tiến trình cho tài liệu nhiều trang.
-- **Kéo-thả mở tệp + Tệp gần đây**: kéo tệp PDF thả vào cửa sổ để mở ngay; danh sách tệp đã mở gần đây được lưu lại và hiện trong menu *Tệp → Tệp gần đây*.
-- **Đặt mật khẩu PDF**: mã hoá tệp bằng mật khẩu mở tệp (yêu cầu nhập + xác nhận mật khẩu), lưu thành tệp PDF mới.
-- **Ảnh → PDF**: chọn một hoặc nhiều ảnh (jpg, png, bmp, tiff, gif), xem trước và sắp xếp lại/xoá ảnh trước khi tạo, chuyển thành một tệp PDF với mỗi ảnh một trang theo kích thước gốc.
+- **Kéo-thả mở tệp + Tệp gần đây + Nhớ phiên làm việc**: kéo tệp PDF thả vào cửa sổ để mở ngay; danh sách tệp đã mở gần đây hiện trong menu *Gần đây ▾*; tự động khôi phục các tab đang mở ở lần chạy trước.
+- **Giao diện Fluent hiện đại + Dark Mode**: hỗ trợ chuyển đổi Sáng/Tối tức thì (lưu tự động), thu gọn/mở rộng 2 sidebar, đảo màu nội dung PDF khi đọc ban đêm (`Đảo màu`), và chế độ toàn màn hình (`F11`).
+- **Tìm kiếm (`Ctrl+F`), Nhảy trang (`Ctrl+G`) & Copy chữ**: tìm kiếm văn bản trong PDF, nhảy nhanh tới trang, copy toàn bộ chữ trên trang, và phím tắt / cuộn chuột đầy đủ (`Ctrl+O/S/P/+/-/0`, `Ctrl+Cuộn chuột`).
+- **Highlight, Che thông tin (Redaction), Đóng dấu & Chữ ký**: bôi vàng Highlight trực tiếp trên trang, che đen vĩnh viễn thông tin nhạy cảm (làm phẳng trang), đóng dấu mẫu (*ĐÃ DUYỆT*, *BẢN NHÁP*, *BÍ MẬT*...), đánh số trang, và chèn ảnh chữ ký/con dấu PNG.
+- **Xử lý trang nâng cao & Chuyển đổi**: tách theo nhóm N trang, xoá trang, cắt lề (Crop), chèn trang trắng, chuẩn hoá khổ A4, so sánh 2 PDF cạnh nhau (Split View), xuất **PDF → Ảnh (PNG/JPG)**, **PDF → TXT**, **Ảnh → PDF**, **Dán ảnh Clipboard (`Ctrl+V`) → PDF**.
+- **Bảo mật & Hệ thống**: đặt mật khẩu / gỡ mật khẩu PDF đã biết mật khẩu, sửa Metadata (Tiêu đề/Tác giả/Từ khoá), và tích hợp menu chuột phải Windows (*Mở bằng PDF-lite Tool*).
 
 ### Công nghệ sử dụng
 
@@ -80,9 +83,12 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
     - **Shadow removal** — evens out lighting and removes shadowed/dark regions.
     - **Binarization** — increases text/background contrast via adaptive thresholding.
 - **Searchable PDF**: OCRs the whole document and embeds an invisible, selectable/searchable text layer over the original page content, saved as a new PDF file — with a progress indicator for multi-page documents.
-- **Drag & drop + Recent files**: drag a PDF file onto the window to open it instantly; a list of recently opened files is kept and shown under *File → Recent files*.
-- **PDF password protection**: encrypts a file with an open password (with password confirmation), saved as a new PDF file.
-- **Images → PDF**: select one or more images (jpg, png, bmp, tiff, gif), preview and reorder/remove them before converting into a single PDF, one page per image at its native size.
+- **Drag & drop + Recent files + Session restore**: drag a PDF file onto the window to open it instantly; keeps a recent files list under *Recent ▾*; restores open tabs from the previous session.
+- **Modern Fluent UI + Dark Mode**: instant Light/Dark theme switching (persisted), collapsible sidebars, PDF color inversion for night reading, and Fullscreen mode (`F11`).
+- **Search (`Ctrl+F`), Go to Page (`Ctrl+G`) & Copy Text**: full-text search across pages, quick page jump, one-click page text copy, plus keyboard/mouse-wheel shortcuts (`Ctrl+O/S/P/+/-/0`, `Ctrl+Wheel`).
+- **Highlight, Redaction, Preset Stamps & Signatures**: draw yellow highlights directly on pages, permanently redact sensitive regions (flattened), apply preset stamps (*APPROVED*, *DRAFT*, *CONFIDENTIAL*...), add page numbers, and insert PNG signature/stamp images.
+- **Advanced Page Tools & Conversions**: split every N pages, delete pages, crop margins, insert blank pages, normalize to A4, side-by-side PDF comparison, **PDF → Images (PNG/JPG)**, **PDF → TXT**, **Images → PDF**, and **Clipboard Image (`Ctrl+V`) → PDF**.
+- **Security & Windows Integration**: password-protect or unlock known-password PDFs, edit PDF metadata, and register/unregister Windows Explorer right-click menu (*Open with PDF-lite Tool*).
 
 ### Tech stack
 

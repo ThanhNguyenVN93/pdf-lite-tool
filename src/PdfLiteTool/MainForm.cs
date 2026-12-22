@@ -18,18 +18,18 @@ namespace PdfLiteTool;
 /// </summary>
 public partial class MainForm : Form
 {
-    // Bảng màu lấy theo demo UI.
-    private static readonly Color AccentColor = ColorTranslator.FromHtml("#3B6EF5");
-    private static readonly Color DarkBarColor = ColorTranslator.FromHtml("#1B2030");
-    private static readonly Color PageBgColor = ColorTranslator.FromHtml("#F4F5F7");
-    private static readonly Color ToolbarBgColor = ColorTranslator.FromHtml("#FAFBFC");
-    private static readonly Color ViewerBgColor = ColorTranslator.FromHtml("#E7E9EE");
-    private static readonly Color BorderColor = ColorTranslator.FromHtml("#E3E5EA");
-    private static readonly Color TextColor = ColorTranslator.FromHtml("#1F2430");
-    private static readonly Color MutedTextColor = ColorTranslator.FromHtml("#8A8F9E");
-    private static readonly Color RowLabelColor = ColorTranslator.FromHtml("#454A5C");
+    // Bảng màu Fluent động (hỗ trợ Light / Dark mode từ UiTheme).
+    private static Color AccentColor => UiTheme.Accent;
+    private static Color DarkBarColor => UiTheme.DarkBar;
+    private static Color PageBgColor => UiTheme.SurfaceAlt;
+    private static Color ToolbarBgColor => UiTheme.TabStripBg;
+    private static Color ViewerBgColor => UiTheme.CanvasBg;
+    private static Color BorderColor => UiTheme.Border;
+    private static Color TextColor => UiTheme.TextPrimary;
+    private static Color MutedTextColor => UiTheme.TextMuted;
+    private static Color RowLabelColor => UiTheme.TextSecondary;
 
-    private const int PropertyRowWidth = 204;
+    private const int PropertyRowWidth = 216;
     private const float BaseDpi = 96f;
     private const float MinZoom = 0.25f;
     private const float MaxZoom = 4f;
@@ -43,11 +43,18 @@ public partial class MainForm : Form
     private PdfRotation _rotation = PdfRotation.Rotate0;
 
     private Guna2Panel _leftPanel = null!;
+    private Panel _leftCollapsedRail = null!;
+    private Guna2Button _leftCollapseBtn = null!;
+    private Guna2Button _leftExpandBtn = null!;
     private Guna2Panel _rightPanel = null!;
+    private Panel _rightCollapsedRail = null!;
+    private Guna2Button _rightCollapseBtn = null!;
+    private Guna2Button _rightExpandBtn = null!;
+    private FlowLayoutPanel _rightStack = null!;
     private Panel _viewerHost = null!;
     private Guna2Panel _pageFrame = null!;
     private PictureBox _pageImage = null!;
-    private Label _emptyViewerLabel = null!;
+    private Guna2Panel _emptyViewerCard = null!;
 
     private FlowLayoutPanel _thumbnailList = null!;
     private Label _thumbHeaderLabel = null!;
@@ -63,13 +70,14 @@ public partial class MainForm : Form
     private Guna2ToggleSwitch _ocrSwitch = null!;
     private Panel _ocrOptionsPanel = null!;
     private Label _ocrOffLabel = null!;
-    private ComboBox _ocrLanguageCombo = null!;
+    private Guna2ComboBox _ocrLanguageCombo = null!;
     private Guna2CheckBox _ocrDeskewCheck = null!;
     private Guna2CheckBox _ocrPerspectiveCheck = null!;
     private Guna2CheckBox _ocrShadowCheck = null!;
     private Guna2CheckBox _ocrBinarizeCheck = null!;
     private readonly Dictionary<int, string> _ocrTextCache = new();
 
+    private Guna2Panel _statusBarPanel = null!;
     private Label _statusPageLabel = null!;
     private Label _statusZoomLabel = null!;
     private Label _statusSizeLabel = null!;
@@ -102,8 +110,12 @@ public partial class MainForm : Form
 
     private static readonly string RecentFilesPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PdfLiteTool", "recent.json");
+    private static readonly string SettingsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PdfLiteTool", "settings.json");
     private const int MaxRecentFiles = 10;
     private readonly List<string> _recentFiles = new();
+    private readonly ToolTip _toolTip = new();
+    private Icon? _appIcon;
 
     public MainForm(string? startupFilePath = null)
     {
@@ -114,30 +126,38 @@ public partial class MainForm : Form
     /// <summary>Dựng toàn bộ cây control của form.</summary>
     private void BuildUi()
     {
+        LoadSettings();
         BackColor = PageBgColor;
         LoadRecentFiles();
+
+        using (var iconBmp = UiIcons.Create(UiIcons.IconKind.PdfDoc, AccentColor, 32))
+        {
+            _appIcon = Icon.FromHandle(iconBmp.GetHicon());
+            Icon = _appIcon;
+        }
 
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 5,
+            RowCount = 4,
         };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // menu
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // toolbar
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // ribbon
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // tab strip
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // body
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // status bar
         Controls.Add(root);
 
-        root.Controls.Add(BuildMenuBar(), 0, 0);
-        root.Controls.Add(BuildToolbar(), 0, 1);
-        root.Controls.Add(BuildTabStrip(), 0, 2);
-        root.Controls.Add(BuildBody(), 0, 3);
-        root.Controls.Add(BuildStatusBar(), 0, 4);
+        root.Controls.Add(BuildRibbon(), 0, 0);
+        root.Controls.Add(BuildTabStrip(), 0, 1);
+        root.Controls.Add(BuildBody(), 0, 2);
+        root.Controls.Add(BuildStatusBar(), 0, 3);
 
         FormClosed += (_, _) =>
         {
+            SaveSessionTabs();
+            _toolTip.Dispose();
+            _appIcon?.Dispose();
             foreach (var tab in _tabs) tab.Document.Dispose();
         };
 
@@ -153,6 +173,10 @@ public partial class MainForm : Form
         if (!string.IsNullOrEmpty(_startupFilePath) && File.Exists(_startupFilePath))
         {
             LoadDocument(_startupFilePath);
+        }
+        else
+        {
+            RestoreSessionTabs();
         }
 
         EnableDragDropEverywhere(this);
@@ -175,6 +199,113 @@ public partial class MainForm : Form
             if (_activeTabIndex >= 0) CloseTab(_activeTabIndex);
             e.Handled = true;
         }
+        else if (e.Control && e.KeyCode == Keys.O)
+        {
+            OpenFile();
+            e.Handled = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.S)
+        {
+            SaveCurrentDocument();
+            e.Handled = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.P)
+        {
+            PrintCurrentDocument();
+            e.Handled = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.F)
+        {
+            OpenSearchBar();
+            e.Handled = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.G)
+        {
+            PromptGoToPage();
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.F11 || (e.KeyCode == Keys.Escape && _isFullscreen))
+        {
+            ToggleFullscreen();
+            e.Handled = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.V && ActiveControl is not TextBoxBase)
+        {
+            CreatePdfFromClipboardImage();
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.F3 && _searchMatches.Count > 0)
+        {
+            NavigateSearchMatch(e.Shift ? -1 : 1);
+            e.Handled = true;
+        }
+        else if (e.Control && (e.KeyCode == Keys.Oemplus || e.KeyCode == Keys.Add))
+        {
+            ChangeZoom(0.1f);
+            e.Handled = true;
+        }
+        else if (e.Control && (e.KeyCode == Keys.OemMinus || e.KeyCode == Keys.Subtract))
+        {
+            ChangeZoom(-0.1f);
+            e.Handled = true;
+        }
+        else if (e.Control && (e.KeyCode == Keys.D0 || e.KeyCode == Keys.NumPad0))
+        {
+            FitToWidth(maxZoom: 1f);
+            e.Handled = true;
+        }
+        else if (!e.Control && !e.Alt && _document != null && _pageCount > 1)
+        {
+            if (e.KeyCode == Keys.PageDown || e.KeyCode == Keys.Right)
+            {
+                if (_selectedPage < _pageCount) SetSelectedPage(_selectedPage + 1);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.PageUp || e.KeyCode == Keys.Left)
+            {
+                if (_selectedPage > 1) SetSelectedPage(_selectedPage - 1);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Delete && ActiveControl is not TextBoxBase && ActiveControl is not NumericUpDown)
+            {
+                QuickDeleteSinglePage(_selectedPage);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void LoadSettings()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var json = File.ReadAllText(SettingsPath);
+                var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("isDark", out var prop))
+                {
+                    UiTheme.IsDark = prop.GetBoolean();
+                }
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu file settings bị hỏng.
+        }
+    }
+
+    private static void SaveSettings()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            var json = System.Text.Json.JsonSerializer.Serialize(new { isDark = UiTheme.IsDark });
+            File.WriteAllText(SettingsPath, json);
+        }
+        catch
+        {
+            // Best effort.
+        }
     }
 
     // ---------------------------------------------------------------
@@ -182,27 +313,34 @@ public partial class MainForm : Form
     // ---------------------------------------------------------------
     private Panel BuildTabStrip()
     {
-        var host = new Panel { Dock = DockStyle.Fill, Height = 34, BackColor = ToolbarBgColor };
-        host.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor });
+        _tabStripHost = new Panel { Dock = DockStyle.Fill, Height = 40, BackColor = ToolbarBgColor };
+        var bottomBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor };
+        _borderLines.Add(bottomBorder);
+        _tabStripHost.Controls.Add(bottomBorder);
 
         _tabStripFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            AutoScroll = true,
+            AutoScroll = false,
             BackColor = Color.Transparent,
-            Padding = new Padding(6, 3, 6, 2),
+            Padding = new Padding(12, 5, 12, 5),
         };
-        host.Controls.Add(_tabStripFlow);
+        _tabStripHost.Controls.Add(_tabStripFlow);
         _tabStripFlow.BringToFront();
 
-        return host;
+        return _tabStripHost;
     }
 
     private void RebuildTabStrip()
     {
         _tabStripFlow.SuspendLayout();
+        foreach (Control c in _tabStripFlow.Controls)
+        {
+            DisposeChildImages(c);
+            c.Dispose();
+        }
         _tabStripFlow.Controls.Clear();
         for (int i = 0; i < _tabs.Count; i++)
         {
@@ -211,39 +349,66 @@ public partial class MainForm : Form
         _tabStripFlow.ResumeLayout();
     }
 
+    private static void DisposeChildImages(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is PictureBox pb && pb.Image != null)
+            {
+                pb.Image.Dispose();
+                pb.Image = null;
+            }
+            if (c.HasChildren) DisposeChildImages(c);
+        }
+    }
+
     private Guna2Panel MakeTabChip(int index)
     {
         var tab = _tabs[index];
         var active = index == _activeTabIndex;
 
+        var chipText = TruncateTabName(tab.DisplayName);
+        var chipFont = new Font("Segoe UI", 8.5f, active ? FontStyle.Bold : FontStyle.Regular);
+        var textWidth = TextRenderer.MeasureText(chipText, chipFont).Width;
+
         var chip = new Guna2Panel
         {
+            Width = textWidth + 54,
             Height = 28,
-            AutoSize = true,
-            Padding = new Padding(10, 0, 8, 0),
-            Margin = new Padding(0, 0, 4, 0),
-            BorderRadius = 6,
+            Padding = new Padding(8, 0, 6, 0),
+            Margin = new Padding(0, 0, 6, 0),
+            BorderRadius = 7,
             BorderThickness = active ? 1 : 0,
-            BorderColor = AccentColor,
-            BackColor = active ? Color.White : Color.Transparent,
+            BorderColor = UiTheme.AccentBorder,
+            FillColor = active ? UiTheme.Surface : UiTheme.HoverFill,
+            BackColor = Color.Transparent,
             Cursor = Cursors.Hand,
         };
 
         var flow = new FlowLayoutPanel
         {
-            AutoSize = true,
+            Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = Color.Transparent,
         };
 
+        var docIcon = new PictureBox
+        {
+            Image = UiIcons.Create(UiIcons.IconKind.PdfDoc, active ? AccentColor : MutedTextColor, 13),
+            Size = new Size(13, 13),
+            SizeMode = PictureBoxSizeMode.CenterImage,
+            Margin = new Padding(0, 7, 5, 0),
+            Cursor = Cursors.Hand,
+        };
+
         var nameLabel = new Label
         {
-            Text = TruncateTabName(tab.DisplayName),
+            Text = chipText,
             AutoSize = true,
-            Font = new Font("Segoe UI", 8.5f, active ? FontStyle.Bold : FontStyle.Regular),
+            Font = chipFont,
             ForeColor = active ? TextColor : RowLabelColor,
-            Margin = new Padding(0, 6, 8, 0),
+            Margin = new Padding(0, 6, 6, 0),
             Cursor = Cursors.Hand,
         };
         var closeLabel = new Label
@@ -256,19 +421,21 @@ public partial class MainForm : Form
             Cursor = Cursors.Hand,
         };
 
+        flow.Controls.Add(docIcon);
         flow.Controls.Add(nameLabel);
         flow.Controls.Add(closeLabel);
         chip.Controls.Add(flow);
 
         void Activate() => ActivateTab(index);
         chip.Click += (_, _) => Activate();
+        docIcon.Click += (_, _) => Activate();
         nameLabel.Click += (_, _) => Activate();
-        new ToolTip().SetToolTip(nameLabel, tab.FilePath);
+        _toolTip.SetToolTip(nameLabel, tab.FilePath);
 
         closeLabel.Click += (_, _) => CloseTab(index);
-        closeLabel.MouseEnter += (_, _) => closeLabel.ForeColor = Color.Firebrick;
+        closeLabel.MouseEnter += (_, _) => closeLabel.ForeColor = ColorTranslator.FromHtml("#DC2626");
         closeLabel.MouseLeave += (_, _) => closeLabel.ForeColor = MutedTextColor;
-        new ToolTip().SetToolTip(closeLabel, "Đóng tab (Ctrl+W)");
+        _toolTip.SetToolTip(closeLabel, "Đóng tab (Ctrl+W)");
 
         return chip;
     }
@@ -333,7 +500,7 @@ public partial class MainForm : Form
             Text = "PDF-lite Tool";
             RebuildTabStrip();
             RebuildThumbnails();
-            RenderCurrentPage();
+            FitToWidth(maxZoom: 1f);
             UpdateDocumentProperties();
             UpdateStatusBar();
             return;
@@ -425,13 +592,13 @@ public partial class MainForm : Form
         SaveRecentFiles();
     }
 
-    private void PopulateRecentFilesMenu(ToolStripMenuItem menu)
+    private void PopulateRecentFilesItems(ToolStripItemCollection items)
     {
-        menu.DropDownItems.Clear();
+        items.Clear();
         _recentFiles.RemoveAll(p => !File.Exists(p));
         if (_recentFiles.Count == 0)
         {
-            menu.DropDownItems.Add(new ToolStripMenuItem("(Trống)") { Enabled = false });
+            items.Add(new ToolStripMenuItem("(Trống)") { Enabled = false });
             return;
         }
 
@@ -439,239 +606,456 @@ public partial class MainForm : Form
         {
             var item = new ToolStripMenuItem(path) { ToolTipText = path };
             item.Click += (_, _) => LoadDocument(path);
-            menu.DropDownItems.Add(item);
+            items.Add(item);
         }
-        menu.DropDownItems.Add(new ToolStripSeparator());
+        items.Add(new ToolStripSeparator());
         var clearItem = new ToolStripMenuItem("Xóa danh sách");
         clearItem.Click += (_, _) =>
         {
             _recentFiles.Clear();
             SaveRecentFiles();
         };
-        menu.DropDownItems.Add(clearItem);
+        items.Add(clearItem);
     }
 
     // ---------------------------------------------------------------
-    // Menu bar
+    // Header + Command Bar (phong cách Fluent hiện đại, có icon vector)
     // ---------------------------------------------------------------
-    private Panel BuildMenuBar()
+    private readonly List<Guna2Button> _ribbonTabButtons = new();
+    private readonly List<Panel> _ribbonPages = new();
+    private int _activeRibbonIndex;
+    private Panel _ribbonBar = null!;
+    private Panel _ribbonTopBar = null!;
+    private Guna2Panel _ribbonSegHost = null!;
+    private Guna2Button _themeToggleBtn = null!;
+    private Panel _tabStripHost = null!;
+    private Guna2Panel _emptyIconBg = null!;
+    private PictureBox _emptyIconPic = null!;
+    private Label _emptyTitleLabel = null!;
+    private Label _emptySubtitleLabel = null!;
+    private Guna2Button _emptyImgBtn = null!;
+    private Guna2Panel _propsCard = null!;
+    private Guna2Button _makeSearchableBtn = null!;
+    private readonly List<Label> _rightSectionHeaders = new();
+    private readonly List<Panel> _borderLines = new();
+
+    private static Color RibbonBgColor => UiTheme.Surface;
+    private static Color RibbonHeaderBgColor => UiTheme.SurfaceAlt;
+
+    private Panel BuildRibbon()
     {
-        var menu = new MenuStrip
-        {
-            Dock = DockStyle.Top,
-            BackColor = Color.White,
-            Renderer = new ToolStripProfessionalRenderer(new FlatMenuColorTable()),
-            Font = new Font("Segoe UI", 9.5f),
-            Padding = new Padding(8, 4, 0, 4),
-        };
-
-        var fileMenu = new ToolStripMenuItem("Tệp");
-        var openItem = new ToolStripMenuItem("Mở...");
-        openItem.Click += (_, _) => OpenFile();
-        fileMenu.DropDownItems.Add(openItem);
-
-        var recentMenu = new ToolStripMenuItem("Tệp gần đây");
-        recentMenu.DropDownOpening += (_, _) => PopulateRecentFilesMenu(recentMenu);
-        fileMenu.DropDownItems.Add(recentMenu);
-        menu.Items.Add(fileMenu);
-
-        foreach (var text in new[] { "Sửa", "Xem", "Công cụ", "Trợ giúp" })
-        {
-            menu.Items.Add(new ToolStripMenuItem(text) { ForeColor = RowLabelColor });
-        }
-
-        var wrapper = new Panel { Dock = DockStyle.Fill, AutoSize = true, BackColor = Color.White };
-        wrapper.Controls.Add(menu);
-        wrapper.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor });
-        return wrapper;
-    }
-
-    private sealed class FlatMenuColorTable : ProfessionalColorTable
-    {
-        public override Color MenuItemSelected => ColorTranslator.FromHtml("#EEF1F6");
-        public override Color MenuItemSelectedGradientBegin => MenuItemSelected;
-        public override Color MenuItemSelectedGradientEnd => MenuItemSelected;
-        public override Color MenuItemBorder => Color.Transparent;
-        public override Color MenuStripGradientBegin => Color.White;
-        public override Color MenuStripGradientEnd => Color.White;
-        public override Color ToolStripDropDownBackground => Color.White;
-    }
-
-    // ---------------------------------------------------------------
-    // Toolbar
-    // ---------------------------------------------------------------
-    private Guna2Panel BuildToolbar()
-    {
-        var bar = new Guna2Panel
+        _ribbonBar = new Panel
         {
             Dock = DockStyle.Fill,
-            Height = 52,
-            BackColor = ToolbarBgColor,
-            BorderColor = BorderColor,
-            BorderThickness = 0,
+            Height = 92,
+            BackColor = RibbonBgColor,
         };
-        bar.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor });
 
-        var leftFlow = new FlowLayoutPanel
+        var bottomBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor };
+        _borderLines.Add(bottomBorder);
+        _ribbonBar.Controls.Add(bottomBorder);
+
+        // Hàng trên: segmented pill switcher ("Trang chủ" | "Công cụ PDF") + nút Dark mode + nút mở nhanh
+        _ribbonTopBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 40,
+            BackColor = RibbonHeaderBgColor,
+            Padding = new Padding(12, 5, 12, 5),
+        };
+        var topBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColor };
+        _borderLines.Add(topBorder);
+        _ribbonTopBar.Controls.Add(topBorder);
+
+        _ribbonSegHost = new Guna2Panel
         {
             Dock = DockStyle.Left,
-            AutoSize = true,
+            Width = 224,
+            FillColor = UiTheme.TabStripBg,
+            BorderRadius = 8,
+            BorderThickness = 1,
+            BorderColor = BorderColor,
+            Padding = new Padding(3),
+        };
+        var segFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = Color.Transparent,
-            Padding = new Padding(8, 8, 0, 8),
         };
+        _ribbonSegHost.Controls.Add(segFlow);
 
-        var openBtn = MakeToolButton("Mở", "Mở tệp PDF");
-        openBtn.Click += (_, _) => OpenFile();
-        leftFlow.Controls.Add(openBtn);
-
-        var saveBtn = MakeToolButton("Lưu", "Lưu tệp (áp dụng góc xoay hiện tại)");
-        saveBtn.Click += (_, _) => SaveCurrentDocument();
-        leftFlow.Controls.Add(saveBtn);
-
-        var printBtn = MakeToolButton("In", "In tài liệu (có xem trước)");
-        printBtn.Click += (_, _) => PrintCurrentDocument();
-        leftFlow.Controls.Add(printBtn);
-        leftFlow.Controls.Add(MakeSeparator());
-
-        var rotateLeftBtn = MakeToolButton("⟲ Trái", "Xoay trái (chỉ xem, chưa lưu vào tệp)");
-        rotateLeftBtn.Click += (_, _) => RotateView(-1);
-        leftFlow.Controls.Add(rotateLeftBtn);
-
-        var rotateRightBtn = MakeToolButton("⟳ Phải", "Xoay phải (chỉ xem, chưa lưu vào tệp)");
-        rotateRightBtn.Click += (_, _) => RotateView(1);
-        leftFlow.Controls.Add(rotateRightBtn);
-        leftFlow.Controls.Add(MakeSeparator());
-
-        var mergeBtn = MakeToolButton("Gộp PDF", "Gộp nhiều tệp PDF thành một");
-        mergeBtn.Click += (_, _) => MergePdfFiles();
-        leftFlow.Controls.Add(mergeBtn);
-
-        var imagesToPdfBtn = MakeToolButton("Ảnh → PDF", "Chuyển một hoặc nhiều ảnh thành tệp PDF");
-        imagesToPdfBtn.Click += (_, _) => ConvertImagesToPdf();
-        leftFlow.Controls.Add(imagesToPdfBtn);
-
-        var splitBtn = MakeToolButton("Tách trang", "Tách mỗi trang của tệp đang mở thành một tệp PDF riêng");
-        splitBtn.Click += (_, _) => SplitCurrentDocument();
-        leftFlow.Controls.Add(splitBtn);
-
-        var extractBtn = MakeToolButton("Trích trang", "Trích xuất trang thành tệp mới");
-        extractBtn.Click += (_, _) => ExtractPages();
-        leftFlow.Controls.Add(extractBtn);
-
-        var reorderBtn = MakeToolButton("Sắp xếp lại", "Đổi thứ tự trang và lưu thành tệp mới");
-        reorderBtn.Click += (_, _) => OpenReorderDialog();
-        leftFlow.Controls.Add(reorderBtn);
-
-        var watermarkBtn = MakeToolButton("Watermark", "Chèn watermark chữ vào mọi trang");
-        watermarkBtn.Click += (_, _) => AddWatermark();
-        leftFlow.Controls.Add(watermarkBtn);
-
-        var compressBtn = MakeToolButton("Nén PDF", "Nén lại luồng dữ liệu để giảm dung lượng");
-        compressBtn.Click += (_, _) => CompressPdf();
-        leftFlow.Controls.Add(compressBtn);
-
-        var encryptBtn = MakeToolButton("Mật khẩu", "Đặt mật khẩu mở tệp (mã hoá PDF)");
-        encryptBtn.Click += (_, _) => EncryptPdf();
-        leftFlow.Controls.Add(encryptBtn);
-        leftFlow.Controls.Add(MakeSeparator());
-
-        var zoomOutBtn = MakeToolButton("−", "Thu nhỏ");
-        zoomOutBtn.Click += (_, _) => ChangeZoom(-0.1f);
-        leftFlow.Controls.Add(zoomOutBtn);
-
-        _toolbarZoomLabel = new Label
-        {
-            Text = "100%",
-            AutoSize = false,
-            Width = 44,
-            Height = 34,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = RowLabelColor,
-            Font = new Font("Segoe UI", 9f),
-        };
-        leftFlow.Controls.Add(_toolbarZoomLabel);
-
-        var zoomInBtn = MakeToolButton("+", "Phóng to");
-        zoomInBtn.Click += (_, _) => ChangeZoom(0.1f);
-        leftFlow.Controls.Add(zoomInBtn);
-
-        var fitWidthBtn = MakeToolButton("Vừa chiều rộng", "Fit width");
-        fitWidthBtn.Click += (_, _) => FitToWidth();
-        leftFlow.Controls.Add(fitWidthBtn);
-
-        var rightFlow = new FlowLayoutPanel
+        var rightActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
             AutoSize = true,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             BackColor = Color.Transparent,
-            Padding = new Padding(0, 8, 10, 8),
+            Margin = Padding.Empty,
         };
 
-        _ocrToolbarButton = MakeToolButton("OCR", "Bật/tắt OCR cho tài liệu (bản xem trước giao diện)");
-        _ocrToolbarButton.Click += (_, _) => SetOcrOn(!_ocrOn);
-        rightFlow.Controls.Add(_ocrToolbarButton);
-        rightFlow.Controls.Add(MakeSeparator());
+        _themeToggleBtn = new Guna2Button
+        {
+            Width = 32,
+            Height = 28,
+            BorderRadius = 7,
+            FillColor = UiTheme.Surface,
+            BorderThickness = 1,
+            BorderColor = BorderColor,
+            Image = UiIcons.Create(UiTheme.IsDark ? UiIcons.IconKind.Sun : UiIcons.IconKind.Moon, RowLabelColor, 15),
+            ImageSize = new Size(15, 15),
+            ImageAlign = HorizontalAlignment.Center,
+            HoverState = { FillColor = UiTheme.HoverFill, BorderColor = AccentColor },
+            PressedColor = UiTheme.PressedFill,
+            Margin = new Padding(0, 0, 8, 0),
+            Cursor = Cursors.Hand,
+        };
+        _themeToggleBtn.Click += (_, _) => ToggleDarkMode();
+        _toolTip.SetToolTip(_themeToggleBtn, "Chuyển giao diện Tối / Sáng (Dark Mode)");
 
-        var toggleLeftBtn = MakeToolButton("☰ Trang", "Ẩn/hiện danh sách trang");
-        toggleLeftBtn.Click += (_, _) => SetLeftPanelOpen(!_leftOpen);
-        rightFlow.Controls.Add(toggleLeftBtn);
+        var quickOpenBtn = UiTheme.CreatePrimaryButton("Mở PDF", 104, 28, UiIcons.IconKind.Open);
+        quickOpenBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        quickOpenBtn.Margin = Padding.Empty;
+        quickOpenBtn.Click += (_, _) => OpenFile();
+        _toolTip.SetToolTip(quickOpenBtn, "Mở tệp PDF mới");
 
-        var toggleRightBtn = MakeToolButton("☰ Thuộc tính", "Ẩn/hiện bảng thuộc tính");
-        toggleRightBtn.Click += (_, _) => SetRightPanelOpen(!_rightOpen);
-        rightFlow.Controls.Add(toggleRightBtn);
+        rightActions.Controls.Add(_themeToggleBtn);
+        rightActions.Controls.Add(quickOpenBtn);
 
-        bar.Controls.Add(leftFlow);
-        bar.Controls.Add(rightFlow);
-        return bar;
+        _ribbonTopBar.Controls.Add(_ribbonSegHost);
+        _ribbonTopBar.Controls.Add(rightActions);
+        _ribbonBar.Controls.Add(_ribbonTopBar);
+
+        // Hàng dưới: thanh công cụ icon + nhãn
+        var contentHost = new Panel { Dock = DockStyle.Fill, BackColor = RibbonBgColor };
+        _ribbonBar.Controls.Add(contentHost);
+        contentHost.BringToFront();
+
+        contentHost.Controls.Add(BuildRibbonHomePage());
+        contentHost.Controls.Add(BuildRibbonToolsPage());
+        _ribbonPages[1].Visible = false;
+
+        AddRibbonTab(segFlow, "Trang chủ", 96);
+        AddRibbonTab(segFlow, "Công cụ PDF", 116);
+        SelectRibbonTab(0);
+
+        return _ribbonBar;
     }
 
-    private Guna2Button MakeToolButton(string text, string tooltip)
+    private void AddRibbonTab(FlowLayoutPanel tabRow, string title, int width)
     {
+        var index = _ribbonTabButtons.Count;
+        var btn = new Guna2Button
+        {
+            Text = title,
+            Width = width,
+            Height = 23,
+            BorderRadius = 6,
+            Margin = new Padding(0, 0, 2, 0),
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = RowLabelColor,
+            FillColor = Color.Transparent,
+            HoverState = { FillColor = Color.FromArgb(140, 255, 255, 255), ForeColor = TextColor },
+            PressedColor = Color.White,
+            Cursor = Cursors.Hand,
+        };
+        btn.Click += (_, _) => SelectRibbonTab(index);
+        tabRow.Controls.Add(btn);
+        _ribbonTabButtons.Add(btn);
+    }
+
+    private void SelectRibbonTab(int index)
+    {
+        _activeRibbonIndex = index;
+        if (_ribbonBar != null)
+        {
+            _ribbonBar.Height = index == 1 ? 128 : 92;
+        }
+        for (int i = 0; i < _ribbonTabButtons.Count; i++)
+        {
+            var selected = i == index;
+            _ribbonTabButtons[i].FillColor = selected ? UiTheme.Surface : Color.Transparent;
+            _ribbonTabButtons[i].ForeColor = selected ? AccentColor : MutedTextColor;
+            _ribbonTabButtons[i].BorderThickness = selected ? 1 : 0;
+            _ribbonTabButtons[i].BorderColor = selected ? BorderColor : Color.Transparent;
+            _ribbonPages[i].Visible = selected;
+        }
+    }
+
+    private Panel BuildRibbonHomePage()
+    {
+        var page = new Panel { Dock = DockStyle.Fill, BackColor = RibbonBgColor };
+        var flow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = RibbonBgColor,
+            Padding = new Padding(12, 8, 12, 6),
+        };
+        page.Controls.Add(flow);
+
+        // Tệp
+        var recentBtn = MakeToolButton("Gần đây ▾", "Mở tệp đã mở gần đây", UiIcons.IconKind.Recent);
+        var recentMenu = new ContextMenuStrip();
+        recentBtn.Click += (_, _) =>
+        {
+            PopulateRecentFilesItems(recentMenu.Items);
+            recentMenu.Show(recentBtn, new Point(0, recentBtn.Height));
+        };
+        flow.Controls.Add(recentBtn);
+
+        var saveBtn = MakeToolButton("Lưu", "Lưu tệp (áp dụng góc xoay hiện tại)", UiIcons.IconKind.Save);
+        saveBtn.Click += (_, _) => SaveCurrentDocument();
+        flow.Controls.Add(saveBtn);
+
+        var printBtn = MakeToolButton("In", "In tài liệu (có xem trước)", UiIcons.IconKind.Print);
+        printBtn.Click += (_, _) => PrintCurrentDocument();
+        flow.Controls.Add(printBtn);
+
+        flow.Controls.Add(MakeRibbonSeparator());
+
+        // Xem trang
+        var rotateLeftBtn = MakeToolButton("", "Xoay trái (chỉ xem, chưa lưu vào tệp)", UiIcons.IconKind.RotateLeft);
+        rotateLeftBtn.Click += (_, _) => RotateView(-1);
+        flow.Controls.Add(rotateLeftBtn);
+
+        var rotateRightBtn = MakeToolButton("", "Xoay phải (chỉ xem, chưa lưu vào tệp)", UiIcons.IconKind.RotateRight);
+        rotateRightBtn.Click += (_, _) => RotateView(1);
+        flow.Controls.Add(rotateRightBtn);
+
+        var zoomOutBtn = MakeToolButton("", "Thu nhỏ", UiIcons.IconKind.ZoomOut);
+        zoomOutBtn.Click += (_, _) => ChangeZoom(-0.1f);
+        flow.Controls.Add(zoomOutBtn);
+
+        _toolbarZoomLabel = new Label
+        {
+            Text = "100%",
+            AutoSize = false,
+            Width = 48,
+            Height = 34,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = TextColor,
+            BackColor = UiTheme.SurfaceAlt,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            Margin = new Padding(2, 0, 2, 0),
+        };
+        flow.Controls.Add(_toolbarZoomLabel);
+
+        var zoomInBtn = MakeToolButton("", "Phóng to", UiIcons.IconKind.ZoomIn);
+        zoomInBtn.Click += (_, _) => ChangeZoom(0.1f);
+        flow.Controls.Add(zoomInBtn);
+
+        var fitWidthBtn = MakeToolButton("Vừa rộng", "Vừa chiều rộng khung xem", UiIcons.IconKind.FitWidth);
+        fitWidthBtn.Click += (_, _) => FitToWidth();
+        flow.Controls.Add(fitWidthBtn);
+
+        flow.Controls.Add(MakeRibbonSeparator());
+
+        // Hiển thị & OCR
+        _ocrToolbarButton = MakeToolButton("OCR", "Bật/tắt bảng nhận dạng văn bản OCR", UiIcons.IconKind.Ocr);
+        _ocrToolbarButton.Click += (_, _) => SetOcrOn(!_ocrOn);
+        flow.Controls.Add(_ocrToolbarButton);
+
+        var toggleLeftBtn = MakeToolButton("Trang", "Ẩn/hiện danh sách trang", UiIcons.IconKind.SidebarLeft);
+        toggleLeftBtn.Click += (_, _) => SetLeftPanelOpen(!_leftOpen);
+        flow.Controls.Add(toggleLeftBtn);
+
+        var toggleRightBtn = MakeToolButton("Thuộc tính", "Ẩn/hiện bảng thuộc tính", UiIcons.IconKind.SidebarRight);
+        toggleRightBtn.Click += (_, _) => SetRightPanelOpen(!_rightOpen);
+        flow.Controls.Add(toggleRightBtn);
+
+        var searchBtn = MakeToolButton("Tìm", "Tìm kiếm văn bản trong PDF (Ctrl+F)", UiIcons.IconKind.Search);
+        searchBtn.Click += (_, _) => OpenSearchBar();
+        flow.Controls.Add(searchBtn);
+
+        _highlightToolbarBtn = MakeToolButton("Highlight", "Bật/tắt chế độ bôi vàng trực tiếp lên PDF", UiIcons.IconKind.Highlight);
+        _highlightToolbarBtn.Click += (_, _) => ToggleHighlightMode();
+        flow.Controls.Add(_highlightToolbarBtn);
+
+        _redactToolbarBtn = MakeToolButton("Che mờ", "Che thông tin nhạy cảm vĩnh viễn trên PDF", UiIcons.IconKind.Redact);
+        _redactToolbarBtn.Click += (_, _) => ToggleRedactMode();
+        flow.Controls.Add(_redactToolbarBtn);
+
+        _invertToolbarBtn = MakeToolButton("Đảo màu", "Đảo màu trang PDF để đọc ban đêm dịu mắt", UiIcons.IconKind.Contrast);
+        _invertToolbarBtn.Click += (_, _) => ToggleInvertPdfColors();
+        flow.Controls.Add(_invertToolbarBtn);
+
+        var compareBtn = MakeToolButton("So sánh", "So sánh 2 tệp PDF cạnh nhau", UiIcons.IconKind.SplitCompare);
+        compareBtn.Click += (_, _) => OpenComparePdfDialog();
+        flow.Controls.Add(compareBtn);
+
+        var copyTextBtn = MakeToolButton("Copy chữ", "Copy toàn bộ chữ trên trang đang xem", UiIcons.IconKind.CopyText);
+        copyTextBtn.Click += (_, _) => CopyCurrentPageText();
+        flow.Controls.Add(copyTextBtn);
+
+        var fullscreenBtn = MakeToolButton("", "Toàn màn hình (F11)", UiIcons.IconKind.Fullscreen);
+        fullscreenBtn.Click += (_, _) => ToggleFullscreen();
+        flow.Controls.Add(fullscreenBtn);
+
+        _ribbonPages.Add(page);
+        return page;
+    }
+
+    private Panel BuildRibbonToolsPage()
+    {
+        var page = new Panel { Dock = DockStyle.Fill, BackColor = RibbonBgColor };
+        var flow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            BackColor = RibbonBgColor,
+            Padding = new Padding(12, 6, 12, 6),
+        };
+        page.Controls.Add(flow);
+
+        // Ghép & tách
+        var mergeBtn = MakeToolButton("Gộp PDF", "Gộp nhiều tệp PDF thành một", UiIcons.IconKind.Merge);
+        mergeBtn.Click += (_, _) => MergePdfFiles();
+        flow.Controls.Add(mergeBtn);
+
+        var splitBtn = MakeToolButton("Tách trang", "Tách mỗi trang của tệp đang mở thành một tệp PDF riêng", UiIcons.IconKind.Split);
+        splitBtn.Click += (_, _) => SplitCurrentDocument();
+        flow.Controls.Add(splitBtn);
+
+        var splitGroupBtn = MakeToolButton("Tách nhóm", "Tách PDF thành các tệp nhỏ mỗi tệp N trang", UiIcons.IconKind.Split);
+        splitGroupBtn.Click += (_, _) => SplitEveryNPages();
+        flow.Controls.Add(splitGroupBtn);
+
+        var extractBtn = MakeToolButton("Trích trang", "Trích xuất trang thành tệp mới", UiIcons.IconKind.Extract);
+        extractBtn.Click += (_, _) => ExtractPages();
+        flow.Controls.Add(extractBtn);
+
+        var reorderBtn = MakeToolButton("Sắp xếp", "Đổi thứ tự trang và lưu thành tệp mới", UiIcons.IconKind.Reorder);
+        reorderBtn.Click += (_, _) => OpenReorderDialog();
+        flow.Controls.Add(reorderBtn);
+
+        var deletePagesBtn = MakeToolButton("Xoá trang", "Xoá một hoặc nhiều trang khỏi tệp PDF", UiIcons.IconKind.Trash);
+        deletePagesBtn.Click += (_, _) => DeletePagesFromDocument();
+        flow.Controls.Add(deletePagesBtn);
+
+        var blankPageBtn = MakeToolButton("Trang trắng", "Chèn 1 trang trắng sau trang đang xem", UiIcons.IconKind.BlankPage);
+        blankPageBtn.Click += (_, _) => InsertBlankPageAfterCurrent();
+        flow.Controls.Add(blankPageBtn);
+
+        var cropBtn = MakeToolButton("Cắt lề", "Cắt bớt viền/lề thừa của trang PDF", UiIcons.IconKind.Crop);
+        cropBtn.Click += (_, _) => CropPdfPages();
+        flow.Controls.Add(cropBtn);
+
+        var normalizeA4Btn = MakeToolButton("Khổ A4", "Chuẩn hoá toàn bộ trang về khổ A4 chuẩn", UiIcons.IconKind.NormalizeA4);
+        normalizeA4Btn.Click += (_, _) => NormalizePagesToA4();
+        flow.Controls.Add(normalizeA4Btn);
+
+        flow.Controls.Add(MakeRibbonSeparator());
+
+        // Bảo vệ & tối ưu
+        var watermarkBtn = MakeToolButton("Watermark", "Chèn watermark chữ vào mọi trang", UiIcons.IconKind.Watermark);
+        watermarkBtn.Click += (_, _) => AddWatermark();
+        flow.Controls.Add(watermarkBtn);
+
+        var stampBtn = MakeToolButton("Đóng dấu", "Đóng dấu nhanh (ĐÃ DUYỆT, BẢN NHÁP, BÍ MẬT...)", UiIcons.IconKind.Stamp);
+        stampBtn.Click += (_, _) => ApplyPresetStamp();
+        flow.Controls.Add(stampBtn);
+
+        var pageNumBtn = MakeToolButton("Đánh số", "Đánh số trang tự động lên mọi trang", UiIcons.IconKind.PageNumber);
+        pageNumBtn.Click += (_, _) => AddPageNumbersToDocument();
+        flow.Controls.Add(pageNumBtn);
+
+        var signatureBtn = MakeToolButton("Chữ ký", "Chèn ảnh chữ ký hoặc con dấu lên PDF", UiIcons.IconKind.Signature);
+        signatureBtn.Click += (_, _) => InsertSignatureToDocument();
+        flow.Controls.Add(signatureBtn);
+
+        var compressBtn = MakeToolButton("Nén PDF", "Nén lại luồng dữ liệu + ảnh JPEG để giảm dung lượng", UiIcons.IconKind.Compress);
+        compressBtn.Click += (_, _) => CompressPdf();
+        flow.Controls.Add(compressBtn);
+
+        var encryptBtn = MakeToolButton("Mật khẩu", "Đặt mật khẩu mở tệp (mã hoá PDF)", UiIcons.IconKind.Lock);
+        encryptBtn.Click += (_, _) => EncryptPdf();
+        flow.Controls.Add(encryptBtn);
+
+        var unlockBtn = MakeToolButton("Gỡ MK", "Gỡ mật khẩu khỏi tệp PDF đã biết mật khẩu", UiIcons.IconKind.Unlock);
+        unlockBtn.Click += (_, _) => UnlockPdfDocument();
+        flow.Controls.Add(unlockBtn);
+
+        var metadataBtn = MakeToolButton("Metadata", "Xem và sửa Tiêu đề, Tác giả, Từ khoá của PDF", UiIcons.IconKind.Info);
+        metadataBtn.Click += (_, _) => EditPdfMetadata();
+        flow.Controls.Add(metadataBtn);
+
+        flow.Controls.Add(MakeRibbonSeparator());
+
+        // Chuyển đổi & Hệ thống
+        var imagesToPdfBtn = MakeToolButton("Ảnh → PDF", "Chuyển một hoặc nhiều ảnh thành tệp PDF", UiIcons.IconKind.ImagePdf);
+        imagesToPdfBtn.Click += (_, _) => ConvertImagesToPdf();
+        flow.Controls.Add(imagesToPdfBtn);
+
+        var pdfToImgBtn = MakeToolButton("PDF → Ảnh", "Xuất trang PDF ra ảnh PNG hoặc JPG", UiIcons.IconKind.ExportImage);
+        pdfToImgBtn.Click += (_, _) => ExportPdfToImages();
+        flow.Controls.Add(pdfToImgBtn);
+
+        var pdfToTxtBtn = MakeToolButton("PDF → TXT", "Xuất toàn bộ văn bản PDF ra tệp .txt", UiIcons.IconKind.ExportTxt);
+        pdfToTxtBtn.Click += (_, _) => ExportPdfToTxt();
+        flow.Controls.Add(pdfToTxtBtn);
+
+        var winShellBtn = MakeToolButton("Menu Win", "Gắn / gỡ 'Mở bằng PDF-lite Tool' vào chuột phải Windows", UiIcons.IconKind.WindowsShell);
+        winShellBtn.Click += (_, _) => ToggleWindowsContextMenu();
+        flow.Controls.Add(winShellBtn);
+
+        _ribbonPages.Add(page);
+        return page;
+    }
+
+    private Panel MakeRibbonSeparator()
+    {
+        var sep = new Panel
+        {
+            Width = 1,
+            Height = 24,
+            Margin = new Padding(8, 5, 8, 5),
+            BackColor = BorderColor,
+        };
+        _borderLines.Add(sep);
+        return sep;
+    }
+
+    private Guna2Button MakeToolButton(string text, string tooltip, UiIcons.IconKind icon)
+    {
+        var iconOnly = string.IsNullOrEmpty(text);
         var btn = new Guna2Button
         {
             Text = text,
-            AutoSize = true,
+            Tag = icon,
+            AutoSize = !iconOnly,
+            Width = iconOnly ? 34 : 0,
             Height = 34,
-            Padding = new Padding(10, 0, 10, 0),
+            Padding = iconOnly ? Padding.Empty : new Padding(8, 0, 10, 0),
             Margin = new Padding(2, 0, 2, 0),
-            Font = new Font("Segoe UI", 9f),
+            Font = new Font("Segoe UI", 8.75f),
             ForeColor = RowLabelColor,
-            FillColor = ToolbarBgColor,
-            BorderThickness = 0,
+            FillColor = RibbonBgColor,
+            BorderThickness = 1,
+            BorderColor = RibbonBgColor,
             FocusedColor = Color.Transparent,
-            HoverState = { FillColor = ColorTranslator.FromHtml("#EEF1F6"), ForeColor = TextColor },
-            PressedColor = ColorTranslator.FromHtml("#E3E7F2"),
-            BorderRadius = 8,
+            Image = UiIcons.Create(icon, RowLabelColor, 15),
+            ImageSize = new Size(15, 15),
+            ImageAlign = iconOnly ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            ImageOffset = iconOnly ? Point.Empty : new Point(-2, 0),
+            TextOffset = iconOnly ? Point.Empty : new Point(2, 0),
+            HoverState =
+            {
+                FillColor = UiTheme.HoverFill,
+                BorderColor = BorderColor,
+                ForeColor = TextColor,
+            },
+            PressedColor = UiTheme.PressedFill,
+            BorderRadius = 7,
             Cursor = Cursors.Hand,
         };
-        new ToolTip().SetToolTip(btn, tooltip);
+        _toolTip.SetToolTip(btn, tooltip);
         return btn;
     }
-
-    /// <summary>Nút cho thao tác cấu trúc PDF (gộp/tách/nén...) chưa triển khai ở bước này.</summary>
-    private Guna2Button MakeNotImplementedButton(string text, string tooltip)
-    {
-        var btn = MakeToolButton(text, tooltip);
-        btn.Click += (_, _) => MessageBox.Show(
-            this,
-            $"\"{text}\" chưa được triển khai. Bước này mới nối PDFium để mở và xem PDF thật.",
-            "Chưa hỗ trợ",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
-        return btn;
-    }
-
-    private static Panel MakeSeparator() => new()
-    {
-        Width = 1,
-        Height = 26,
-        Margin = new Padding(6, 4, 6, 4),
-        BackColor = BorderColor,
-    };
 
     // ---------------------------------------------------------------
     // Body: sidebar trái (thumbnail) + viewer + panel phải (thuộc tính/OCR)
@@ -684,9 +1068,19 @@ public partial class MainForm : Form
         _rightPanel.Dock = DockStyle.Right;
         body.Controls.Add(_rightPanel);
 
+        _rightCollapsedRail = BuildCollapsedRail(isLeft: false);
+        _rightCollapsedRail.Dock = DockStyle.Right;
+        _rightCollapsedRail.Visible = false;
+        body.Controls.Add(_rightCollapsedRail);
+
         _leftPanel = BuildLeftPanel();
         _leftPanel.Dock = DockStyle.Left;
         body.Controls.Add(_leftPanel);
+
+        _leftCollapsedRail = BuildCollapsedRail(isLeft: true);
+        _leftCollapsedRail.Dock = DockStyle.Left;
+        _leftCollapsedRail.Visible = false;
+        body.Controls.Add(_leftCollapsedRail);
 
         _viewerHost = BuildViewer();
         _viewerHost.Dock = DockStyle.Fill;
@@ -695,50 +1089,134 @@ public partial class MainForm : Form
         return body;
     }
 
+    private Panel BuildCollapsedRail(bool isLeft)
+    {
+        var rail = new Panel
+        {
+            Width = 30,
+            BackColor = UiTheme.Surface,
+            Padding = new Padding(3, 10, 3, 10),
+        };
+        var border = new Panel { Dock = isLeft ? DockStyle.Right : DockStyle.Left, Width = 1, BackColor = BorderColor };
+        _borderLines.Add(border);
+        rail.Controls.Add(border);
+
+        var btn = new Guna2Button
+        {
+            Text = isLeft ? "▶" : "◀",
+            Size = new Size(22, 28),
+            Location = new Point(isLeft ? 3 : 5, 10),
+            BorderRadius = 6,
+            FillColor = UiTheme.SurfaceAlt,
+            BorderThickness = 1,
+            BorderColor = BorderColor,
+            ForeColor = MutedTextColor,
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+            HoverState = { FillColor = UiTheme.HoverFill, BorderColor = AccentColor, ForeColor = AccentColor },
+            PressedColor = UiTheme.PressedFill,
+            Cursor = Cursors.Hand,
+        };
+        if (isLeft)
+        {
+            _leftExpandBtn = btn;
+            btn.Click += (_, _) => SetLeftPanelOpen(true);
+            _toolTip.SetToolTip(btn, "Mở danh sách trang");
+        }
+        else
+        {
+            _rightExpandBtn = btn;
+            btn.Click += (_, _) => SetRightPanelOpen(true);
+            _toolTip.SetToolTip(btn, "Mở bảng thuộc tính & OCR");
+        }
+        rail.Controls.Add(btn);
+        return rail;
+    }
+
     private Guna2Panel BuildLeftPanel()
     {
         var panel = new Guna2Panel
         {
-            Width = 176,
-            BackColor = Color.White,
+            Width = 180,
+            FillColor = UiTheme.Surface,
+            BackColor = UiTheme.Surface,
             BorderThickness = 0,
-            Padding = new Padding(14, 12, 14, 12),
+            Padding = new Padding(12, 10, 10, 10),
         };
-        panel.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = BorderColor });
+        var leftBorder = new Panel { Dock = DockStyle.Right, Width = 1, BackColor = BorderColor };
+        _borderLines.Add(leftBorder);
+        panel.Controls.Add(leftBorder);
 
+        var headerRow = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            BackColor = Color.Transparent,
+        };
         _thumbHeaderLabel = new Label
         {
             Text = "TRANG (0)",
-            Dock = DockStyle.Top,
-            Height = 22,
+            AutoSize = true,
+            Location = new Point(0, 4),
             ForeColor = MutedTextColor,
-            Font = new Font("Segoe UI", 8f, FontStyle.Regular),
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
         };
-        panel.Controls.Add(_thumbHeaderLabel);
+        _leftCollapseBtn = new Guna2Button
+        {
+            Text = "◀",
+            Size = new Size(22, 22),
+            Dock = DockStyle.Right,
+            BorderRadius = 5,
+            FillColor = Color.Transparent,
+            ForeColor = MutedTextColor,
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
+            HoverState = { FillColor = UiTheme.HoverFill, ForeColor = TextColor },
+            PressedColor = UiTheme.PressedFill,
+            Cursor = Cursors.Hand,
+        };
+        _leftCollapseBtn.Click += (_, _) => SetLeftPanelOpen(false);
+        _toolTip.SetToolTip(_leftCollapseBtn, "Thu gọn danh sách trang");
+        headerRow.Controls.Add(_thumbHeaderLabel);
+        headerRow.Controls.Add(_leftCollapseBtn);
+        panel.Controls.Add(headerRow);
 
         _thumbnailList = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
-            AutoScroll = true,
+            AutoScroll = false,
             BackColor = Color.Transparent,
+            Padding = new Padding(0, 4, 0, 0),
         };
+        _thumbnailList.Resize += (_, _) => UpdateThumbnailScrollbar();
         panel.Controls.Add(_thumbnailList);
 
         _emptyThumbLabel = new Label
         {
             Text = "Chưa có trang nào.",
             Dock = DockStyle.Top,
-            Height = 40,
+            Height = 36,
             ForeColor = MutedTextColor,
             Font = new Font("Segoe UI", 8.5f),
         };
         panel.Controls.Add(_emptyThumbLabel);
 
-        _thumbHeaderLabel.BringToFront();
+        headerRow.BringToFront();
         _emptyThumbLabel.BringToFront();
+        _thumbnailList.BringToFront();
         return panel;
+    }
+
+    private void UpdateThumbnailScrollbar()
+    {
+        if (_thumbnails.Count == 0)
+        {
+            _thumbnailList.AutoScroll = false;
+            return;
+        }
+        int totalHeight = _thumbnailList.Padding.Vertical;
+        foreach (var t in _thumbnails) totalHeight += t.Height + t.Margin.Vertical;
+        _thumbnailList.AutoScroll = totalHeight > _thumbnailList.ClientSize.Height;
     }
 
     private void RebuildThumbnails()
@@ -767,13 +1245,14 @@ public partial class MainForm : Form
         {
             _thumbnailList.Controls.Add(MakeThumbnail(i));
         }
+        UpdateThumbnailScrollbar();
     }
 
     private Guna2Panel MakeThumbnail(int pageNumber)
     {
         var idx = pageNumber - 1;
         var sizePts = _document!.PageSizes[idx];
-        const int thumbWidth = 148;
+        const int thumbWidth = 136;
         int thumbHeight = Math.Max(80, (int)Math.Round(thumbWidth * (sizePts.Height / sizePts.Width)));
         var thumbImage = _document.Render(idx, thumbWidth, thumbHeight, BaseDpi, BaseDpi, false);
 
@@ -802,9 +1281,10 @@ public partial class MainForm : Form
         {
             Text = pageNumber.ToString(),
             AutoSize = true,
-            BackColor = Color.FromArgb(180, 255, 255, 255),
-            ForeColor = MutedTextColor,
-            Font = new Font("Segoe UI", 7.5f),
+            BackColor = Color.FromArgb(215, 255, 255, 255),
+            ForeColor = RowLabelColor,
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
+            Padding = new Padding(4, 1, 4, 1),
             Cursor = Cursors.Hand,
         };
 
@@ -817,6 +1297,7 @@ public partial class MainForm : Form
         thumb.Click += (_, _) => Select();
         picture.Click += (_, _) => Select();
         pageLabel.Click += (_, _) => Select();
+        AttachThumbnailContextMenu(thumb, pageNumber);
 
         _thumbnails.Add(thumb);
         return thumb;
@@ -828,56 +1309,147 @@ public partial class MainForm : Form
 
         _pageFrame = new Guna2Panel
         {
+            FillColor = Color.White,
             BackColor = Color.White,
             BorderThickness = 0,
             Visible = false,
-            ShadowDecoration = { Enabled = true, Color = Color.Black, Depth = 14 },
+            ShadowDecoration = { Enabled = true, Color = Color.Black, Depth = 10 },
         };
         _pageImage = new PictureBox
         {
             Dock = DockStyle.Fill,
             SizeMode = PictureBoxSizeMode.StretchImage,
         };
+        _pageImage.MouseDown += PageImage_MouseDown;
+        _pageImage.MouseMove += PageImage_MouseMove;
+        _pageImage.MouseUp += PageImage_MouseUp;
+        _pageImage.Paint += PageImage_Paint;
         _pageFrame.Controls.Add(_pageImage);
 
-        _emptyViewerLabel = new Label
+        _emptyViewerCard = new Guna2Panel
         {
-            Text = "Chưa mở tệp PDF nào.\nBấm \"Mở\" trên thanh công cụ để chọn tệp.",
-            AutoSize = true,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = MutedTextColor,
-            Font = new Font("Segoe UI", 10f),
+            Size = new Size(380, 236),
+            FillColor = Color.White,
+            BorderRadius = 14,
+            BorderThickness = 1,
+            BorderColor = BorderColor,
+            ShadowDecoration = { Enabled = true, Color = Color.Black, Depth = 8 },
         };
 
+        _emptyIconBg = new Guna2Panel
+        {
+            Size = new Size(56, 56),
+            BorderRadius = 14,
+            FillColor = UiTheme.AccentSoft,
+            Location = new Point(162, 28),
+        };
+        _emptyIconPic = new PictureBox
+        {
+            Image = UiIcons.Create(UiIcons.IconKind.PdfDoc, AccentColor, 28),
+            Dock = DockStyle.Fill,
+            SizeMode = PictureBoxSizeMode.CenterImage,
+        };
+        _emptyIconBg.Controls.Add(_emptyIconPic);
+        _emptyViewerCard.Controls.Add(_emptyIconBg);
+
+        _emptyTitleLabel = new Label
+        {
+            Text = "Chưa có tài liệu nào đang mở",
+            AutoSize = false,
+            Size = new Size(340, 26),
+            Location = new Point(20, 96),
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = TextColor,
+            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+        };
+        _emptySubtitleLabel = new Label
+        {
+            Text = "Kéo thả tệp PDF vào cửa sổ hoặc chọn thao tác bên dưới.",
+            AutoSize = false,
+            Size = new Size(340, 34),
+            Location = new Point(20, 124),
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = MutedTextColor,
+            Font = new Font("Segoe UI", 9f),
+        };
+        _emptyViewerCard.Controls.Add(_emptyTitleLabel);
+        _emptyViewerCard.Controls.Add(_emptySubtitleLabel);
+
+        var emptyOpenBtn = UiTheme.CreatePrimaryButton("Mở tệp PDF", 136, 36, UiIcons.IconKind.Open);
+        emptyOpenBtn.Location = new Point(48, 174);
+        emptyOpenBtn.Click += (_, _) => OpenFile();
+        _emptyViewerCard.Controls.Add(emptyOpenBtn);
+
+        _emptyImgBtn = UiTheme.CreateSecondaryButton("Ảnh → PDF", 136, 36, UiIcons.IconKind.ImagePdf);
+        _emptyImgBtn.Location = new Point(196, 174);
+        _emptyImgBtn.Click += (_, _) => ConvertImagesToPdf();
+        _emptyViewerCard.Controls.Add(_emptyImgBtn);
+
         host.Controls.Add(_pageFrame);
-        host.Controls.Add(_emptyViewerLabel);
+        host.Controls.Add(_emptyViewerCard);
+        _searchBar = BuildSearchBar();
+        host.Controls.Add(_searchBar);
+        _searchBar.BringToFront();
         host.Resize += (_, _) => CenterViewerContent();
         host.HandleCreated += (_, _) => CenterViewerContent();
+        host.MouseWheel += Viewer_MouseWheel;
+        _pageFrame.MouseWheel += Viewer_MouseWheel;
+        _pageImage.MouseWheel += Viewer_MouseWheel;
 
         return host;
     }
 
+    private void Viewer_MouseWheel(object? sender, MouseEventArgs e)
+    {
+        if (_document == null) return;
+        if ((ModifierKeys & Keys.Control) == Keys.Control)
+        {
+            ChangeZoom(e.Delta > 0 ? 0.1f : -0.1f);
+            if (e is HandledMouseEventArgs h) h.Handled = true;
+        }
+        else if (!_viewerHost.AutoScroll && _pageCount > 1)
+        {
+            if (e.Delta < 0 && _selectedPage < _pageCount) SetSelectedPage(_selectedPage + 1);
+            else if (e.Delta > 0 && _selectedPage > 1) SetSelectedPage(_selectedPage - 1);
+        }
+    }
+
     private void CenterViewerContent()
     {
-        _pageFrame.Left = Math.Max(0, (_viewerHost.Width - _pageFrame.Width) / 2);
-        _pageFrame.Top = Math.Max(0, (_viewerHost.Height - _pageFrame.Height) / 2);
-        _emptyViewerLabel.Left = Math.Max(0, (_viewerHost.Width - _emptyViewerLabel.Width) / 2);
-        _emptyViewerLabel.Top = Math.Max(0, (_viewerHost.Height - _emptyViewerLabel.Height) / 2);
+        if (_pageFrame.Visible)
+        {
+            var needScroll = _pageFrame.Width > _viewerHost.ClientSize.Width - 16
+                             || _pageFrame.Height > _viewerHost.ClientSize.Height - 16;
+            if (_viewerHost.AutoScroll != needScroll) _viewerHost.AutoScroll = needScroll;
+        }
+        else if (_viewerHost.AutoScroll)
+        {
+            _viewerHost.AutoScroll = false;
+        }
+
+        _pageFrame.Left = Math.Max(16, (_viewerHost.ClientSize.Width - _pageFrame.Width) / 2);
+        _pageFrame.Top = Math.Max(16, (_viewerHost.ClientSize.Height - _pageFrame.Height) / 2);
+        _emptyViewerCard.Left = Math.Max(0, (_viewerHost.ClientSize.Width - _emptyViewerCard.Width) / 2);
+        _emptyViewerCard.Top = Math.Max(0, (_viewerHost.ClientSize.Height - _emptyViewerCard.Height) / 2);
+        PositionSearchBar();
     }
 
     private Guna2Panel BuildRightPanel()
     {
         var panel = new Guna2Panel
         {
-            Width = 232,
-            BackColor = Color.White,
+            Width = 248,
+            FillColor = UiTheme.Surface,
+            BackColor = UiTheme.Surface,
             BorderThickness = 0,
-            Padding = new Padding(14),
-            AutoScroll = true,
+            Padding = new Padding(16, 10, 14, 14),
+            AutoScroll = false,
         };
-        panel.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = BorderColor });
+        var rightBorder = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = BorderColor };
+        _borderLines.Add(rightBorder);
+        panel.Controls.Add(rightBorder);
 
-        var stack = new FlowLayoutPanel
+        _rightStack = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             FlowDirection = FlowDirection.TopDown,
@@ -885,40 +1457,95 @@ public partial class MainForm : Form
             AutoSize = true,
             BackColor = Color.Transparent,
         };
+        var stack = _rightStack;
 
-        stack.Controls.Add(SectionHeader("THUỘC TÍNH TÀI LIỆU"));
-        _propFileName = PropertyRow("Tên tệp", "—");
-        _propFileSize = PropertyRow("Kích thước", "—");
-        _propPageCount = PropertyRow("Số trang", "—");
-        _propCreated = PropertyRow("Ngày tạo", "—");
-        stack.Controls.Add(_propFileName);
-        stack.Controls.Add(_propFileSize);
-        stack.Controls.Add(_propPageCount);
-        stack.Controls.Add(_propCreated);
-        stack.Controls.Add(new Panel { Width = 200, Height = 1, Margin = new Padding(0, 12, 0, 12), BackColor = BorderColor });
-
-        var ocrHeaderRow = new FlowLayoutPanel
+        var topHeaderRow = new Panel
         {
-            FlowDirection = FlowDirection.LeftToRight,
-            AutoSize = true,
-            WrapContents = false,
-            Margin = new Padding(0, 0, 0, 8),
+            Width = PropertyRowWidth,
+            Height = 24,
+            Margin = new Padding(0, 0, 0, 6),
+            BackColor = Color.Transparent,
         };
-        ocrHeaderRow.Controls.Add(new Label
+        var propHeader = new Label
+        {
+            Text = "THUỘC TÍNH TÀI LIỆU",
+            AutoSize = true,
+            Location = new Point(0, 4),
+            ForeColor = MutedTextColor,
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+        };
+        _rightSectionHeaders.Add(propHeader);
+        _rightCollapseBtn = new Guna2Button
+        {
+            Text = "▶",
+            Size = new Size(22, 22),
+            Location = new Point(PropertyRowWidth - 22, 1),
+            BorderRadius = 5,
+            FillColor = Color.Transparent,
+            ForeColor = MutedTextColor,
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
+            HoverState = { FillColor = UiTheme.HoverFill, ForeColor = TextColor },
+            PressedColor = UiTheme.PressedFill,
+            Cursor = Cursors.Hand,
+        };
+        _rightCollapseBtn.Click += (_, _) => SetRightPanelOpen(false);
+        _toolTip.SetToolTip(_rightCollapseBtn, "Thu gọn bảng thuộc tính");
+        topHeaderRow.Controls.Add(propHeader);
+        topHeaderRow.Controls.Add(_rightCollapseBtn);
+        stack.Controls.Add(topHeaderRow);
+        _propsCard = new Guna2Panel
+        {
+            Width = PropertyRowWidth,
+            AutoSize = true,
+            FillColor = UiTheme.SurfaceAlt,
+            BorderRadius = 8,
+            BorderThickness = 1,
+            BorderColor = BorderColor,
+            Padding = new Padding(10, 8, 10, 8),
+            Margin = new Padding(0, 0, 0, 14),
+        };
+        var propsFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+        };
+        _propFileName = PropertyRow("Tên tệp", "—", PropertyRowWidth - 22);
+        _propFileSize = PropertyRow("Kích thước", "—", PropertyRowWidth - 22);
+        _propPageCount = PropertyRow("Số trang", "—", PropertyRowWidth - 22);
+        _propCreated = PropertyRow("Ngày tạo", "—", PropertyRowWidth - 22);
+        propsFlow.Controls.Add(_propFileName);
+        propsFlow.Controls.Add(_propFileSize);
+        propsFlow.Controls.Add(_propPageCount);
+        propsFlow.Controls.Add(_propCreated);
+        _propsCard.Controls.Add(propsFlow);
+        stack.Controls.Add(_propsCard);
+
+        var ocrHeaderRow = new Panel
+        {
+            Width = PropertyRowWidth,
+            Height = 24,
+            Margin = new Padding(0, 0, 0, 8),
+            BackColor = Color.Transparent,
+        };
+        var ocrHeaderLabel = new Label
         {
             Text = "OCR",
             AutoSize = true,
             ForeColor = MutedTextColor,
-            Font = new Font("Segoe UI", 8f),
-            Margin = new Padding(0, 6, 0, 0),
-        });
-        ocrHeaderRow.Controls.Add(new Panel { Width = 110, Height = 1 });
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+            Location = new Point(0, 4),
+        };
+        _rightSectionHeaders.Add(ocrHeaderLabel);
+        ocrHeaderRow.Controls.Add(ocrHeaderLabel);
         _ocrSwitch = new Guna2ToggleSwitch
         {
             Width = 40,
             Height = 20,
             CheckedState = { FillColor = AccentColor },
-            Margin = new Padding(0),
+            Location = new Point(PropertyRowWidth - 40, 2),
         };
         _ocrSwitch.CheckedChanged += (_, _) => SetOcrOn(_ocrSwitch.Checked);
         ocrHeaderRow.Controls.Add(_ocrSwitch);
@@ -954,24 +1581,35 @@ public partial class MainForm : Form
             Font = new Font("Segoe UI", 8.5f),
             Margin = new Padding(0, 4, 6, 0),
         });
-        _ocrLanguageCombo = new ComboBox
+        _ocrLanguageCombo = new Guna2ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 130,
+            Width = 148,
+            Height = 30,
+            BorderRadius = 6,
+            BorderColor = UiTheme.BorderStrong,
+            FillColor = UiTheme.SurfaceAlt,
+            ForeColor = TextColor,
             Font = new Font("Segoe UI", 8.5f),
+            FocusedState = { BorderColor = AccentColor },
         };
         _ocrLanguageCombo.Items.AddRange(new object[] { "Tiếng Việt (vie)", "Tiếng Anh (eng)" });
         _ocrLanguageCombo.SelectedIndex = 0;
         langRow.Controls.Add(_ocrLanguageCombo);
         _ocrOptionsPanel.Controls.Add(langRow);
 
-        var runOcrBtn = new Button { Text = "Nhận dạng trang này", AutoSize = true, Margin = new Padding(0, 2, 0, 4) };
+        var runOcrBtn = UiTheme.CreatePrimaryButton("Nhận dạng trang này", PropertyRowWidth, 35, UiIcons.IconKind.Sparkles);
+        runOcrBtn.Margin = new Padding(0, 8, 0, 6);
         runOcrBtn.Click += (_, _) => RunOcrOnCurrentPage();
         _ocrOptionsPanel.Controls.Add(runOcrBtn);
 
-        var makeSearchableBtn = new Button { Text = "Tạo PDF có thể tìm kiếm...", AutoSize = true, Margin = new Padding(0, 2, 0, 8) };
-        makeSearchableBtn.Click += (_, _) => CreateSearchablePdf();
-        _ocrOptionsPanel.Controls.Add(makeSearchableBtn);
+        _makeSearchableBtn = UiTheme.CreateSecondaryButton("Tạo PDF tìm kiếm...", PropertyRowWidth, 34, UiIcons.IconKind.Ocr);
+        _makeSearchableBtn.ForeColor = AccentColor;
+        _makeSearchableBtn.BorderColor = UiTheme.AccentBorder;
+        _makeSearchableBtn.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        _makeSearchableBtn.Margin = new Padding(0, 0, 0, 8);
+        _makeSearchableBtn.Click += (_, _) => CreateSearchablePdf();
+        _ocrOptionsPanel.Controls.Add(_makeSearchableBtn);
         stack.Controls.Add(_ocrOptionsPanel);
 
         _ocrOffLabel = new Label
@@ -992,7 +1630,7 @@ public partial class MainForm : Form
         Text = text,
         AutoSize = true,
         ForeColor = MutedTextColor,
-        Font = new Font("Segoe UI", 8f),
+        Font = new Font("Segoe UI", 8f, FontStyle.Bold),
         Margin = new Padding(0, 0, 0, 6),
     };
 
@@ -1002,29 +1640,32 @@ public partial class MainForm : Form
         public Label ValueLabel = null!;
     }
 
-    private static PropertyRowPanel PropertyRow(string label, string value)
+    private static PropertyRowPanel PropertyRow(string label, string value, int rowWidth = PropertyRowWidth)
     {
-        var row = new PropertyRowPanel { Width = PropertyRowWidth, Height = 20, Margin = new Padding(0, 3, 0, 3) };
+        var row = new PropertyRowPanel { Width = rowWidth, Height = 22, Margin = new Padding(0, 2, 0, 2), BackColor = Color.Transparent };
 
         var labelCtrl = new Label
         {
             Text = label,
             AutoSize = true,
-            ForeColor = RowLabelColor,
+            ForeColor = MutedTextColor,
             Font = new Font("Segoe UI", 8.5f),
-            Location = new Point(0, 2),
+            Location = new Point(0, 3),
         };
+        var valueLeft = labelCtrl.PreferredWidth + 8;
         var valueCtrl = new Label
         {
             Text = value,
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleRight,
             ForeColor = TextColor,
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-            Location = new Point(0, 2),
+            Location = new Point(valueLeft, 1),
+            Size = new Size(Math.Max(40, rowWidth - valueLeft), 20),
         };
         row.Controls.Add(labelCtrl);
         row.Controls.Add(valueCtrl);
-        valueCtrl.Left = Math.Max(labelCtrl.Right + 6, PropertyRowWidth - valueCtrl.PreferredWidth);
         row.ValueLabel = valueCtrl;
         return row;
     }
@@ -1032,7 +1673,6 @@ public partial class MainForm : Form
     private static void SetPropertyValue(PropertyRowPanel row, string value)
     {
         row.ValueLabel.Text = value;
-        row.ValueLabel.Left = PropertyRowWidth - row.ValueLabel.PreferredWidth;
     }
 
     private Guna2CheckBox OcrCheckRow(string text) => new()
@@ -1054,10 +1694,12 @@ public partial class MainForm : Form
         var bar = new Guna2Panel
         {
             Dock = DockStyle.Fill,
-            Height = 26,
+            Height = 28,
+            FillColor = DarkBarColor,
             BackColor = DarkBarColor,
             BorderThickness = 0,
         };
+        _statusBarPanel = bar;
 
         _statusPageLabel = new Label
         {
@@ -1068,7 +1710,10 @@ public partial class MainForm : Form
             ForeColor = ColorTranslator.FromHtml("#B8BCCB"),
             Font = new Font("Segoe UI", 8.5f),
             Padding = new Padding(14, 0, 0, 0),
+            Cursor = Cursors.Hand,
         };
+        _statusPageLabel.Click += (_, _) => PromptGoToPage();
+        _toolTip.SetToolTip(_statusPageLabel, "Bấm để nhảy tới trang (Ctrl+G)");
 
         var rightFlow = new FlowLayoutPanel
         {
@@ -1150,7 +1795,7 @@ public partial class MainForm : Form
 
             RebuildTabStrip();
             RebuildThumbnails();
-            RenderCurrentPage();
+            FitToWidth(maxZoom: 1f);
             UpdateDocumentProperties();
             UpdateStatusBar();
             Text = $"PDF-lite Tool — {Path.GetFileName(path)}";
@@ -1220,6 +1865,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(layout);
         dlg.AcceptButton = okBtn;
         dlg.CancelButton = cancelBtn;
+        UiTheme.StyleDialog(dlg);
 
         return dlg.ShowDialog(this) == DialogResult.OK ? passwordBox.Text : null;
     }
@@ -1380,6 +2026,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(bottomPanel);
         dlg.AcceptButton = okBtn;
         dlg.CancelButton = cancelBtn;
+        UiTheme.StyleDialog(dlg);
 
         RefreshList(0);
 
@@ -1498,6 +2145,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(cancelBtn);
         dlg.AcceptButton = okBtn;
         dlg.CancelButton = cancelBtn;
+        UiTheme.StyleDialog(dlg);
         return dlg.ShowDialog(this) == DialogResult.OK ? txt.Text : null;
     }
 
@@ -1802,6 +2450,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(layout);
         dlg.AcceptButton = okBtn;
         dlg.CancelButton = cancelBtn;
+        UiTheme.StyleDialog(dlg);
 
         return dlg.ShowDialog(this) == DialogResult.OK ? (int)qualityUpDown.Value : null;
     }
@@ -1872,6 +2521,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(layout);
         dlg.AcceptButton = okBtn;
         dlg.CancelButton = cancelBtn;
+        UiTheme.StyleDialog(dlg);
 
         while (true)
         {
@@ -1900,32 +2550,53 @@ public partial class MainForm : Form
             return;
         }
 
-        using var printDoc = _document.CreatePrintDocument(PdfPrintMode.CutMargin);
+        var printDoc = _document.CreatePrintDocument(PdfPrintMode.CutMargin);
 
-        using var printDlg = new PrintDialog
+        using var previewDlg = new PrintPreviewDialog
         {
             Document = printDoc,
-            AllowSomePages = true,
-            UseEXDialog = true,
+            Width = 1000,
+            Height = 750,
+            StartPosition = FormStartPosition.CenterParent,
         };
-        if (printDlg.ShowDialog(this) != DialogResult.OK) return;
+
+        // Thêm nút "Chọn máy in..." vào thanh công cụ của preview để người dùng
+        // đổi máy in/số trang trước khi bấm nút In có sẵn trên preview.
+        var toolStrip = previewDlg.Controls.OfType<ToolStrip>().FirstOrDefault();
+        if (toolStrip != null)
+        {
+            var chooserButton = new ToolStripButton("Chọn máy in...")
+            {
+                DisplayStyle = ToolStripItemDisplayStyle.Text,
+            };
+            chooserButton.Click += (_, _) =>
+            {
+                using var printDlg = new PrintDialog
+                {
+                    Document = printDoc,
+                    AllowSomePages = true,
+                    UseEXDialog = false,
+                };
+                if (printDlg.ShowDialog(previewDlg) == DialogResult.OK)
+                {
+                    previewDlg.PrintPreviewControl.InvalidatePreview();
+                }
+            };
+            toolStrip.Items.Insert(0, chooserButton);
+            toolStrip.Items.Insert(1, new ToolStripSeparator());
+        }
 
         try
         {
-            // PrintPreviewDialog có sẵn nút "In" trên thanh công cụ của nó, dùng luôn
-            // printDoc với PrinterSettings đã chọn ở PrintDialog phía trên.
-            using var previewDlg = new PrintPreviewDialog
-            {
-                Document = printDoc,
-                Width = 900,
-                Height = 700,
-                StartPosition = FormStartPosition.CenterParent,
-            };
             previewDlg.ShowDialog(this);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, $"In tài liệu thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            printDoc.Dispose();
         }
     }
 
@@ -2035,6 +2706,7 @@ public partial class MainForm : Form
         contentPanel.Controls.Add(progressBar);
         contentPanel.Controls.Add(statusLabel);
         progressForm.Controls.Add(contentPanel);
+        UiTheme.StyleDialog(progressForm);
 
         Exception? workError = null;
         var pageCount = _pageCount;
@@ -2349,6 +3021,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(textBox);
         dlg.Controls.Add(buttonPanel);
         dlg.CancelButton = closeBtn;
+        UiTheme.StyleDialog(dlg);
         dlg.ShowDialog(this);
     }
 
@@ -2439,6 +3112,7 @@ public partial class MainForm : Form
         dlg.Controls.Add(saveBtn);
         dlg.Controls.Add(cancelBtn);
         dlg.CancelButton = cancelBtn;
+        UiTheme.StyleDialog(dlg);
 
         var result = dlg.ShowDialog(this);
         var newOrder = list.Items.Cast<int>().ToList();
@@ -2479,7 +3153,7 @@ public partial class MainForm : Form
         if (_document == null || _selectedPage < 1 || _selectedPage > _pageCount)
         {
             _pageFrame.Visible = false;
-            _emptyViewerLabel.Visible = true;
+            _emptyViewerCard.Visible = true;
             CenterViewerContent();
             return;
         }
@@ -2491,12 +3165,22 @@ public partial class MainForm : Form
         int height = Math.Max(1, (int)Math.Round(sizePts.Height / 72f * dpi));
 
         var oldImage = _pageImage.Image;
-        _pageImage.Image = _document.Render(idx, width, height, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
+        var rendered = _document.Render(idx, width, height, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
+        if (_invertPdfColors)
+        {
+            var inverted = InvertBitmap(rendered);
+            rendered.Dispose();
+            _pageImage.Image = inverted;
+        }
+        else
+        {
+            _pageImage.Image = rendered;
+        }
         oldImage?.Dispose();
 
         _pageFrame.Size = new Size(width, height);
         _pageFrame.Visible = true;
-        _emptyViewerLabel.Visible = false;
+        _emptyViewerCard.Visible = false;
         CenterViewerContent();
         UpdateStatusBar();
     }
@@ -2508,13 +3192,15 @@ public partial class MainForm : Form
         RenderCurrentPage();
     }
 
-    private void FitToWidth()
+    private void FitToWidth(float maxZoom = MaxZoom)
     {
         if (_document == null || _selectedPage < 1) return;
         var sizePts = _document.PageSizes[_selectedPage - 1];
-        float availableWidth = Math.Max(100, _viewerHost.Width - 48);
-        float neededDpi = availableWidth / (sizePts.Width / 72f);
-        _zoom = Math.Clamp(neededDpi / BaseDpi, MinZoom, MaxZoom);
+        bool swapped = _rotation == PdfRotation.Rotate90 || _rotation == PdfRotation.Rotate270;
+        float pageWidthPts = swapped ? sizePts.Height : sizePts.Width;
+        float availableWidth = Math.Max(120, _viewerHost.ClientSize.Width - 40);
+        float neededDpi = availableWidth / (pageWidthPts / 72f);
+        _zoom = Math.Clamp(neededDpi / BaseDpi, MinZoom, maxZoom);
         RenderCurrentPage();
     }
 
@@ -2571,18 +3257,23 @@ public partial class MainForm : Form
     {
         _leftOpen = open;
         _leftPanel.Visible = open;
+        _leftCollapsedRail.Visible = !open;
+        CenterViewerContent();
     }
 
     private void SetRightPanelOpen(bool open)
     {
         _rightOpen = open;
         _rightPanel.Visible = open;
+        _rightCollapsedRail.Visible = !open;
+        CenterViewerContent();
     }
 
     private void SetOcrOn(bool on)
     {
         _ocrOn = on;
         UpdateOcrVisualState();
+        _rightPanel.AutoScroll = _ocrOn && _rightStack.Height > _rightPanel.ClientSize.Height;
     }
 
     private void UpdateOcrVisualState()
@@ -2590,8 +3281,12 @@ public partial class MainForm : Form
         _ocrSwitch.Checked = _ocrOn;
         _ocrOptionsPanel.Visible = _ocrOn;
         _ocrOffLabel.Visible = !_ocrOn;
-        _ocrToolbarButton.FillColor = _ocrOn ? ColorTranslator.FromHtml("#E3E9FC") : ToolbarBgColor;
+        _ocrToolbarButton.FillColor = _ocrOn ? UiTheme.AccentSoft : RibbonBgColor;
+        _ocrToolbarButton.BorderColor = _ocrOn ? UiTheme.AccentBorder : RibbonBgColor;
         _ocrToolbarButton.ForeColor = _ocrOn ? AccentColor : RowLabelColor;
+        var oldOcrImg = _ocrToolbarButton.Image;
+        _ocrToolbarButton.Image = UiIcons.Create(UiIcons.IconKind.Ocr, _ocrOn ? AccentColor : RowLabelColor, 15);
+        oldOcrImg?.Dispose();
     }
 
     private void UpdateStatusBar()
@@ -2601,5 +3296,155 @@ public partial class MainForm : Form
         _statusZoomLabel.Text = zoomText;
         _toolbarZoomLabel.Text = zoomText;
         _statusSizeLabel.Text = _filePath != null ? FormatFileSize(new FileInfo(_filePath).Length) : "—";
+    }
+
+    private void ToggleDarkMode()
+    {
+        UiTheme.IsDark = !UiTheme.IsDark;
+        SaveSettings();
+        ApplyTheme();
+    }
+
+    private void ApplyTheme()
+    {
+        SuspendLayout();
+
+        BackColor = PageBgColor;
+        _ribbonBar.BackColor = RibbonBgColor;
+        _ribbonTopBar.BackColor = RibbonHeaderBgColor;
+        _ribbonSegHost.FillColor = UiTheme.TabStripBg;
+        _ribbonSegHost.BorderColor = BorderColor;
+
+        _themeToggleBtn.FillColor = UiTheme.Surface;
+        _themeToggleBtn.BorderColor = BorderColor;
+        _themeToggleBtn.HoverState.FillColor = UiTheme.HoverFill;
+        _themeToggleBtn.PressedColor = UiTheme.PressedFill;
+        var oldThemeImg = _themeToggleBtn.Image;
+        _themeToggleBtn.Image = UiIcons.Create(UiTheme.IsDark ? UiIcons.IconKind.Sun : UiIcons.IconKind.Moon, RowLabelColor, 15);
+        oldThemeImg?.Dispose();
+
+        SelectRibbonTab(_activeRibbonIndex);
+
+        foreach (var page in _ribbonPages)
+        {
+            page.BackColor = RibbonBgColor;
+            foreach (Control child in page.Controls)
+            {
+                child.BackColor = RibbonBgColor;
+                if (child is FlowLayoutPanel flow)
+                {
+                    foreach (Control c in flow.Controls)
+                    {
+                        if (c is Guna2Button btn && btn.Tag is UiIcons.IconKind kind)
+                        {
+                            btn.FillColor = RibbonBgColor;
+                            btn.BorderColor = RibbonBgColor;
+                            btn.ForeColor = RowLabelColor;
+                            btn.HoverState.FillColor = UiTheme.HoverFill;
+                            btn.HoverState.BorderColor = BorderColor;
+                            btn.HoverState.ForeColor = TextColor;
+                            btn.PressedColor = UiTheme.PressedFill;
+                            var oldBtnImg = btn.Image;
+                            btn.Image = UiIcons.Create(kind, RowLabelColor, 15);
+                            oldBtnImg?.Dispose();
+                        }
+                    }
+                }
+            }
+        }
+
+        _toolbarZoomLabel.BackColor = UiTheme.SurfaceAlt;
+        _toolbarZoomLabel.ForeColor = TextColor;
+
+        _tabStripHost.BackColor = ToolbarBgColor;
+        RebuildTabStrip();
+
+        _leftPanel.FillColor = UiTheme.Surface;
+        _leftPanel.BackColor = UiTheme.Surface;
+        _leftCollapsedRail.BackColor = UiTheme.Surface;
+        _leftCollapseBtn.ForeColor = MutedTextColor;
+        _leftCollapseBtn.HoverState.FillColor = UiTheme.HoverFill;
+        _leftCollapseBtn.HoverState.ForeColor = TextColor;
+        _leftExpandBtn.FillColor = UiTheme.SurfaceAlt;
+        _leftExpandBtn.BorderColor = BorderColor;
+        _leftExpandBtn.ForeColor = MutedTextColor;
+        _leftExpandBtn.HoverState.FillColor = UiTheme.HoverFill;
+        _thumbHeaderLabel.ForeColor = MutedTextColor;
+        _emptyThumbLabel.ForeColor = MutedTextColor;
+        foreach (var thumb in _thumbnails)
+        {
+            var n = (int)thumb.Tag!;
+            thumb.BorderColor = n == _selectedPage ? AccentColor : BorderColor;
+        }
+
+        _viewerHost.BackColor = ViewerBgColor;
+        _emptyViewerCard.FillColor = UiTheme.Surface;
+        _emptyViewerCard.BorderColor = BorderColor;
+        _emptyIconBg.FillColor = UiTheme.AccentSoft;
+        _emptyIconPic.Image = UiIcons.Create(UiIcons.IconKind.PdfDoc, AccentColor, 28);
+        _emptyTitleLabel.ForeColor = TextColor;
+        _emptySubtitleLabel.ForeColor = MutedTextColor;
+        _emptyImgBtn.FillColor = UiTheme.Surface;
+        _emptyImgBtn.BorderColor = UiTheme.BorderStrong;
+        _emptyImgBtn.ForeColor = RowLabelColor;
+        _emptyImgBtn.HoverState.FillColor = UiTheme.HoverFill;
+        _emptyImgBtn.HoverState.ForeColor = TextColor;
+        _emptyImgBtn.Image = UiIcons.Create(UiIcons.IconKind.ImagePdf, RowLabelColor, 15);
+
+        _rightPanel.FillColor = UiTheme.Surface;
+        _rightPanel.BackColor = UiTheme.Surface;
+        _rightCollapsedRail.BackColor = UiTheme.Surface;
+        _rightCollapseBtn.ForeColor = MutedTextColor;
+        _rightCollapseBtn.HoverState.FillColor = UiTheme.HoverFill;
+        _rightCollapseBtn.HoverState.ForeColor = TextColor;
+        _rightExpandBtn.FillColor = UiTheme.SurfaceAlt;
+        _rightExpandBtn.BorderColor = BorderColor;
+        _rightExpandBtn.ForeColor = MutedTextColor;
+        _rightExpandBtn.HoverState.FillColor = UiTheme.HoverFill;
+        _propsCard.FillColor = UiTheme.SurfaceAlt;
+        _propsCard.BorderColor = BorderColor;
+        foreach (var h in _rightSectionHeaders) h.ForeColor = MutedTextColor;
+        foreach (var row in new[] { _propFileName, _propFileSize, _propPageCount, _propCreated })
+        {
+            foreach (Control c in row.Controls)
+            {
+                if (c is Label lbl)
+                {
+                    lbl.ForeColor = lbl == row.ValueLabel ? TextColor : MutedTextColor;
+                }
+            }
+        }
+
+        _ocrOffLabel.ForeColor = MutedTextColor;
+        foreach (var chk in new[] { _ocrDeskewCheck, _ocrPerspectiveCheck, _ocrShadowCheck, _ocrBinarizeCheck })
+        {
+            chk.ForeColor = RowLabelColor;
+        }
+        foreach (Control c in _ocrOptionsPanel.Controls)
+        {
+            if (c is FlowLayoutPanel fl)
+            {
+                foreach (Control sub in fl.Controls)
+                {
+                    if (sub is Label lbl) lbl.ForeColor = RowLabelColor;
+                }
+            }
+        }
+        _ocrLanguageCombo.FillColor = UiTheme.SurfaceAlt;
+        _ocrLanguageCombo.BorderColor = UiTheme.BorderStrong;
+        _ocrLanguageCombo.ForeColor = TextColor;
+
+        _makeSearchableBtn.FillColor = UiTheme.Surface;
+        _makeSearchableBtn.BorderColor = UiTheme.AccentBorder;
+        _makeSearchableBtn.HoverState.FillColor = UiTheme.HoverFill;
+
+        foreach (var line in _borderLines)
+        {
+            line.BackColor = BorderColor;
+        }
+
+        UpdateOcrVisualState();
+        ApplySearchBarTheme();
+        ResumeLayout(true);
     }
 }
