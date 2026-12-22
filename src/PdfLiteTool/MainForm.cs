@@ -80,6 +80,11 @@ public partial class MainForm : Form
 
     private readonly string? _startupFilePath;
 
+    private static readonly string RecentFilesPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PdfLiteTool", "recent.json");
+    private const int MaxRecentFiles = 10;
+    private readonly List<string> _recentFiles = new();
+
     public MainForm(string? startupFilePath = null)
     {
         _startupFilePath = startupFilePath;
@@ -90,6 +95,7 @@ public partial class MainForm : Form
     private void BuildUi()
     {
         BackColor = PageBgColor;
+        LoadRecentFiles();
 
         var root = new TableLayoutPanel
         {
@@ -119,6 +125,107 @@ public partial class MainForm : Form
         {
             LoadDocument(_startupFilePath);
         }
+
+        EnableDragDropEverywhere(this);
+    }
+
+    /// <summary>Bật kéo-thả tệp PDF trên toàn bộ cửa sổ (Form + mọi control con).</summary>
+    private void EnableDragDropEverywhere(Control root)
+    {
+        root.AllowDrop = true;
+        root.DragEnter += MainForm_DragEnter;
+        root.DragDrop += MainForm_DragDrop;
+        foreach (Control child in root.Controls)
+        {
+            EnableDragDropEverywhere(child);
+        }
+    }
+
+    private void MainForm_DragEnter(object? sender, DragEventArgs e)
+    {
+        if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files &&
+            files[0].EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            e.Effect = DragDropEffects.Copy;
+            return;
+        }
+        e.Effect = DragDropEffects.None;
+    }
+
+    private void MainForm_DragDrop(object? sender, DragEventArgs e)
+    {
+        if (e.Data == null || e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
+        var pdfPath = files.FirstOrDefault(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));
+        if (pdfPath != null) LoadDocument(pdfPath);
+    }
+
+    // ---------------------------------------------------------------
+    // Danh sách tệp gần đây (lưu trong %AppData%/PdfLiteTool/recent.json)
+    // ---------------------------------------------------------------
+    private void LoadRecentFiles()
+    {
+        try
+        {
+            if (File.Exists(RecentFilesPath))
+            {
+                var json = File.ReadAllText(RecentFilesPath);
+                var list = System.Text.Json.JsonSerializer.Deserialize<List<string>>(json);
+                if (list != null)
+                    _recentFiles.AddRange(list.Where(File.Exists));
+            }
+        }
+        catch
+        {
+            // Bỏ qua cache tệp gần đây bị hỏng - không ảnh hưởng chức năng chính.
+        }
+    }
+
+    private void SaveRecentFiles()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(RecentFilesPath)!);
+            File.WriteAllText(RecentFilesPath, System.Text.Json.JsonSerializer.Serialize(_recentFiles));
+        }
+        catch
+        {
+            // Best effort - không chặn luồng chính nếu không ghi được.
+        }
+    }
+
+    private void AddRecentFile(string path)
+    {
+        _recentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        _recentFiles.Insert(0, path);
+        while (_recentFiles.Count > MaxRecentFiles) _recentFiles.RemoveAt(_recentFiles.Count - 1);
+        SaveRecentFiles();
+    }
+
+    private void PopulateRecentFilesMenu(ToolStripMenuItem menu)
+    {
+        menu.DropDownItems.Clear();
+        _recentFiles.RemoveAll(p => !File.Exists(p));
+        if (_recentFiles.Count == 0)
+        {
+            menu.DropDownItems.Add(new ToolStripMenuItem("(Trống)") { Enabled = false });
+            return;
+        }
+
+        foreach (var path in _recentFiles)
+        {
+            var item = new ToolStripMenuItem(path) { ToolTipText = path };
+            item.Click += (_, _) => LoadDocument(path);
+            menu.DropDownItems.Add(item);
+        }
+        menu.DropDownItems.Add(new ToolStripSeparator());
+        var clearItem = new ToolStripMenuItem("Xóa danh sách");
+        clearItem.Click += (_, _) =>
+        {
+            _recentFiles.Clear();
+            SaveRecentFiles();
+        };
+        menu.DropDownItems.Add(clearItem);
     }
 
     // ---------------------------------------------------------------
@@ -139,6 +246,10 @@ public partial class MainForm : Form
         var openItem = new ToolStripMenuItem("Mở...");
         openItem.Click += (_, _) => OpenFile();
         fileMenu.DropDownItems.Add(openItem);
+
+        var recentMenu = new ToolStripMenuItem("Tệp gần đây");
+        recentMenu.DropDownOpening += (_, _) => PopulateRecentFilesMenu(recentMenu);
+        fileMenu.DropDownItems.Add(recentMenu);
         menu.Items.Add(fileMenu);
 
         foreach (var text in new[] { "Sửa", "Xem", "Công cụ", "Trợ giúp" })
@@ -214,6 +325,10 @@ public partial class MainForm : Form
         mergeBtn.Click += (_, _) => MergePdfFiles();
         leftFlow.Controls.Add(mergeBtn);
 
+        var imagesToPdfBtn = MakeToolButton("Ảnh → PDF", "Chuyển một hoặc nhiều ảnh thành tệp PDF");
+        imagesToPdfBtn.Click += (_, _) => ConvertImagesToPdf();
+        leftFlow.Controls.Add(imagesToPdfBtn);
+
         var splitBtn = MakeToolButton("Tách trang", "Tách mỗi trang của tệp đang mở thành một tệp PDF riêng");
         splitBtn.Click += (_, _) => SplitCurrentDocument();
         leftFlow.Controls.Add(splitBtn);
@@ -233,6 +348,10 @@ public partial class MainForm : Form
         var compressBtn = MakeToolButton("Nén PDF", "Nén lại luồng dữ liệu để giảm dung lượng");
         compressBtn.Click += (_, _) => CompressPdf();
         leftFlow.Controls.Add(compressBtn);
+
+        var encryptBtn = MakeToolButton("Mật khẩu", "Đặt mật khẩu mở tệp (mã hoá PDF)");
+        encryptBtn.Click += (_, _) => EncryptPdf();
+        leftFlow.Controls.Add(encryptBtn);
         leftFlow.Controls.Add(MakeSeparator());
 
         var zoomOutBtn = MakeToolButton("−", "Thu nhỏ");
@@ -623,9 +742,13 @@ public partial class MainForm : Form
         langRow.Controls.Add(_ocrLanguageCombo);
         _ocrOptionsPanel.Controls.Add(langRow);
 
-        var runOcrBtn = new Button { Text = "Nhận dạng trang này", AutoSize = true, Margin = new Padding(0, 2, 0, 8) };
+        var runOcrBtn = new Button { Text = "Nhận dạng trang này", AutoSize = true, Margin = new Padding(0, 2, 0, 4) };
         runOcrBtn.Click += (_, _) => RunOcrOnCurrentPage();
         _ocrOptionsPanel.Controls.Add(runOcrBtn);
+
+        var makeSearchableBtn = new Button { Text = "Tạo PDF có thể tìm kiếm...", AutoSize = true, Margin = new Padding(0, 2, 0, 8) };
+        makeSearchableBtn.Click += (_, _) => CreateSearchablePdf();
+        _ocrOptionsPanel.Controls.Add(makeSearchableBtn);
         stack.Controls.Add(_ocrOptionsPanel);
 
         _ocrOffLabel = new Label
@@ -784,10 +907,53 @@ public partial class MainForm : Form
             UpdateDocumentProperties();
             UpdateStatusBar();
             Text = $"PDF-lite Tool — {Path.GetFileName(path)}";
+            AddRecentFile(path);
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, $"Không mở được tệp PDF:\n{ex.Message}", "Lỗi mở tệp", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ConvertImagesToPdf()
+    {
+        using var openDlg = new OpenFileDialog
+        {
+            Filter = "Tệp ảnh (*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif",
+            Title = "Chọn ảnh cần chuyển thành PDF (theo đúng thứ tự)",
+            Multiselect = true,
+        };
+        if (openDlg.ShowDialog(this) != DialogResult.OK) return;
+        if (openDlg.FileNames.Length == 0) return;
+
+        using var saveDlg = new SaveFileDialog
+        {
+            Filter = "Tệp PDF (*.pdf)|*.pdf",
+            Title = "Lưu tệp PDF",
+            FileName = "anh_sang_pdf.pdf",
+        };
+        if (saveDlg.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            using var output = new SharpPdfDocument();
+            foreach (var imgPath in openDlg.FileNames)
+            {
+                using var img = XImage.FromFile(imgPath);
+                var page = output.AddPage();
+                page.Width = XUnit.FromPoint(img.PointWidth);
+                page.Height = XUnit.FromPoint(img.PointHeight);
+                using var gfx = XGraphics.FromPdfPage(page);
+                gfx.DrawImage(img, 0, 0, page.Width.Point, page.Height.Point);
+            }
+            output.Save(saveDlg.FileName);
+
+            MessageBox.Show(this, $"Đã tạo PDF từ {openDlg.FileNames.Length} ảnh:\n{saveDlg.FileName}", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            LoadDocument(saveDlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Chuyển ảnh sang PDF thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1103,6 +1269,92 @@ public partial class MainForm : Form
         }
     }
 
+    private void EncryptPdf()
+    {
+        if (_document == null || _filePath == null)
+        {
+            MessageBox.Show(this, "Hãy mở một tệp PDF trước khi đặt mật khẩu.", "Mật khẩu PDF", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var password = PromptForPassword();
+        if (string.IsNullOrEmpty(password)) return;
+
+        using var saveDlg = new SaveFileDialog
+        {
+            Filter = "Tệp PDF (*.pdf)|*.pdf",
+            Title = "Lưu tệp PDF đã đặt mật khẩu",
+            FileName = $"{Path.GetFileNameWithoutExtension(_filePath)}_co_mat_khau.pdf",
+        };
+        if (saveDlg.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            using var doc = SharpPdfReader.Open(_filePath, SharpPdfOpenMode.Modify);
+            doc.SecuritySettings.UserPassword = password;
+            doc.SecuritySettings.OwnerPassword = password;
+            doc.Save(saveDlg.FileName);
+
+            MessageBox.Show(this, $"Đã tạo PDF có mật khẩu:\n{saveDlg.FileName}", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Đặt mật khẩu thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>Hộp thoại nhỏ yêu cầu nhập + xác nhận mật khẩu. Trả về null nếu người dùng huỷ hoặc nhập không hợp lệ.</summary>
+    private string? PromptForPassword()
+    {
+        using var dlg = new Form
+        {
+            Text = "Đặt mật khẩu PDF",
+            Width = 360,
+            Height = 220,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(16) };
+        layout.Controls.Add(new Label { Text = "Mật khẩu mở tệp:", AutoSize = true });
+        var passwordBox = new TextBox { Dock = DockStyle.Top, UseSystemPasswordChar = true, Margin = new Padding(0, 4, 0, 12) };
+        layout.Controls.Add(passwordBox);
+        layout.Controls.Add(new Label { Text = "Xác nhận mật khẩu:", AutoSize = true });
+        var confirmBox = new TextBox { Dock = DockStyle.Top, UseSystemPasswordChar = true, Margin = new Padding(0, 4, 0, 12) };
+        layout.Controls.Add(confirmBox);
+
+        var buttonPanel = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
+        var cancelBtn = new Button { Text = "Huỷ", DialogResult = DialogResult.Cancel };
+        var okBtn = new Button { Text = "Đặt mật khẩu", DialogResult = DialogResult.OK };
+        buttonPanel.Controls.Add(cancelBtn);
+        buttonPanel.Controls.Add(okBtn);
+        layout.Controls.Add(buttonPanel);
+
+        dlg.Controls.Add(layout);
+        dlg.AcceptButton = okBtn;
+        dlg.CancelButton = cancelBtn;
+
+        while (true)
+        {
+            if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+
+            if (string.IsNullOrEmpty(passwordBox.Text))
+            {
+                MessageBox.Show(this, "Mật khẩu không được để trống.", "Mật khẩu PDF", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                continue;
+            }
+            if (passwordBox.Text != confirmBox.Text)
+            {
+                MessageBox.Show(this, "Hai mật khẩu không khớp.", "Mật khẩu PDF", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                confirmBox.Clear();
+                continue;
+            }
+            return passwordBox.Text;
+        }
+    }
+
     private void PrintCurrentDocument()
     {
         if (_document == null || _pageCount == 0)
@@ -1201,6 +1453,149 @@ public partial class MainForm : Form
                 try { File.Delete(tempImagePath); } catch { /* best effort dọn file tạm */ }
             }
         }
+    }
+
+    /// <summary>OCR toàn bộ tài liệu rồi nhúng lớp text ẩn (có thể chọn/tìm kiếm) đè lên từng trang gốc, lưu thành tệp PDF mới.</summary>
+    private void CreateSearchablePdf()
+    {
+        if (_document == null || _filePath == null || _pageCount == 0)
+        {
+            MessageBox.Show(this, "Hãy mở một tệp PDF trước khi tạo PDF có thể tìm kiếm.", "OCR", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var langLabel = _ocrLanguageCombo.SelectedItem?.ToString() ?? "vie";
+        var langCode = langLabel.Contains("eng") ? "eng" : "vie";
+        var tessdataPath = Path.Combine(AppContext.BaseDirectory, "tessdata");
+        if (!File.Exists(Path.Combine(tessdataPath, $"{langCode}.traineddata")))
+        {
+            MessageBox.Show(this, $"Thiếu dữ liệu ngôn ngữ OCR ({langCode}.traineddata) trong thư mục \"tessdata\" cạnh tệp chạy.", "OCR", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        using var saveDlg = new SaveFileDialog
+        {
+            Filter = "Tệp PDF (*.pdf)|*.pdf",
+            FileName = $"{Path.GetFileNameWithoutExtension(_filePath)}_tim_kiem_duoc.pdf",
+        };
+        if (saveDlg.ShowDialog(this) != DialogResult.OK) return;
+        var outPath = saveDlg.FileName;
+
+        var statusLabel = new Label { Dock = DockStyle.Top, Height = 30, Text = "Đang chuẩn bị...", TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 0, 12, 0) };
+        var progressBar = new Guna2ProgressBar { Dock = DockStyle.Top, Height = 24, Minimum = 0, Maximum = Math.Max(1, _pageCount), Margin = new Padding(12) };
+        using var progressForm = new Form
+        {
+            Text = "Đang tạo PDF có thể tìm kiếm...",
+            Width = 420,
+            Height = 150,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            ControlBox = false,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+        var contentPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        contentPanel.Controls.Add(progressBar);
+        contentPanel.Controls.Add(statusLabel);
+        progressForm.Controls.Add(contentPanel);
+
+        Exception? workError = null;
+        var pageCount = _pageCount;
+        var pdfiumDoc = _document;
+        var srcPath = _filePath;
+
+        progressForm.Shown += (_, _) => Task.Run(() =>
+        {
+            try
+            {
+                var perPageWords = new List<(string Text, int Left, int Top, int Right, int Bottom)>[pageCount];
+                using (var engine = new TesseractEngine(tessdataPath, langCode, EngineMode.Default))
+                {
+                    for (int i = 0; i < pageCount; i++)
+                    {
+                        int pageNo = i + 1;
+                        progressForm.Invoke(() => { statusLabel.Text = $"Đang nhận dạng trang {pageNo}/{pageCount}..."; progressBar.Value = i; });
+
+                        var sizePts = pdfiumDoc.PageSizes[i];
+                        const float ocrDpi = 300f;
+                        int w = Math.Max(1, (int)Math.Round(sizePts.Width / 72f * ocrDpi));
+                        int h = Math.Max(1, (int)Math.Round(sizePts.Height / 72f * ocrDpi));
+                        var tempPng = Path.Combine(Path.GetTempPath(), $"pdflitetool_searchable_{Guid.NewGuid():N}.png");
+                        try
+                        {
+                            using (var renderImage = pdfiumDoc.Render(i, w, h, ocrDpi, ocrDpi, PdfRotation.Rotate0, PdfRenderFlags.Annotations))
+                                renderImage.Save(tempPng, System.Drawing.Imaging.ImageFormat.Png);
+
+                            var words = new List<(string Text, int Left, int Top, int Right, int Bottom)>();
+                            using (var pix = Pix.LoadFromFile(tempPng))
+                            using (var ocrPage = engine.Process(pix))
+                            using (var iter = ocrPage.GetIterator())
+                            {
+                                iter.Begin();
+                                do
+                                {
+                                    if (iter.TryGetBoundingBox(PageIteratorLevel.Word, out var rect))
+                                    {
+                                        var text = iter.GetText(PageIteratorLevel.Word)?.Trim();
+                                        if (!string.IsNullOrEmpty(text))
+                                            words.Add((text, rect.X1, rect.Y1, rect.X2, rect.Y2));
+                                    }
+                                } while (iter.Next(PageIteratorLevel.Word));
+                            }
+                            perPageWords[i] = words;
+                        }
+                        finally
+                        {
+                            if (File.Exists(tempPng)) { try { File.Delete(tempPng); } catch { /* best effort */ } }
+                        }
+                    }
+                }
+
+                progressForm.Invoke(() => { statusLabel.Text = "Đang ghi tệp PDF..."; progressBar.Value = progressBar.Maximum; });
+
+                using var outDoc = SharpPdfReader.Open(srcPath, SharpPdfOpenMode.Modify);
+                var invisibleBrush = new XSolidBrush(XColor.FromArgb(0, 0, 0, 0));
+                const double pxToPt = 72.0 / 300.0;
+                for (int i = 0; i < outDoc.PageCount && i < pageCount; i++)
+                {
+                    var pdfPage = outDoc.Pages[i];
+                    using var gfx = XGraphics.FromPdfPage(pdfPage, XGraphicsPdfPageOptions.Append);
+                    foreach (var wd in perPageWords[i] ?? new List<(string Text, int Left, int Top, int Right, int Bottom)>())
+                    {
+                        double leftPt = wd.Left * pxToPt;
+                        double topPt = wd.Top * pxToPt;
+                        double widthPt = (wd.Right - wd.Left) * pxToPt;
+                        double heightPt = (wd.Bottom - wd.Top) * pxToPt;
+                        if (widthPt <= 0 || heightPt <= 0) continue;
+                        var rect = new XRect(leftPt, topPt, widthPt, heightPt);
+                        double fontSize = Math.Clamp(heightPt * 0.85, 4, 72);
+                        var font = new XFont("Segoe UI", fontSize);
+                        gfx.DrawString(wd.Text, font, invisibleBrush, rect, XStringFormats.TopLeft);
+                    }
+                }
+                outDoc.Save(outPath);
+            }
+            catch (Exception ex)
+            {
+                workError = ex;
+            }
+            finally
+            {
+                progressForm.Invoke(progressForm.Close);
+            }
+        });
+
+        progressForm.ShowDialog(this);
+
+        if (workError != null)
+        {
+            MessageBox.Show(this, $"Tạo PDF có thể tìm kiếm thất bại:\n{workError.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        var openResult = MessageBox.Show(this, $"Đã tạo PDF có thể tìm kiếm:\n{outPath}\n\nMở tệp này ngay?", "Hoàn tất", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (openResult == DialogResult.Yes)
+            LoadDocument(outPath);
     }
 
     /// <summary>Áp các bước tiền xử lý ảnh (nếu được tick) trực tiếp lên tệp PNG tại chỗ, trước khi đưa vào Tesseract.</summary>
