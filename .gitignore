@@ -1,0 +1,11 @@
+## .NET build output
+bin/
+obj/
+*.user
+
+## IDE
+.vs/
+.idea/
+
+## Thư mục SumatraPDF được checkout riêng để tham khảo mã nguồn, không thuộc project này.
+sumatrapdf-src/
