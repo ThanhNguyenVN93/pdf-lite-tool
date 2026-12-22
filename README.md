@@ -24,6 +24,10 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
     - **Hiệu chỉnh phối cảnh** — dò khung trang và warp về hình chữ nhật chuẩn (hữu ích với ảnh scan/chụp).
     - **Khử bóng** — làm đều ánh sáng, loại bỏ vùng tối/bóng đổ trên trang.
     - **Nhị phân hóa** — tăng độ tương phản chữ/nền bằng adaptive threshold.
+- **Tạo PDF có thể tìm kiếm**: OCR toàn bộ tài liệu rồi nhúng một lớp văn bản ẩn (có thể chọn/tìm kiếm) đè lên nội dung trang gốc, lưu thành tệp PDF mới — có thanh tiến trình cho tài liệu nhiều trang.
+- **Kéo-thả mở tệp + Tệp gần đây**: kéo tệp PDF thả vào cửa sổ để mở ngay; danh sách tệp đã mở gần đây được lưu lại và hiện trong menu *Tệp → Tệp gần đây*.
+- **Đặt mật khẩu PDF**: mã hoá tệp bằng mật khẩu mở tệp (yêu cầu nhập + xác nhận mật khẩu), lưu thành tệp PDF mới.
+- **Ảnh → PDF**: chọn một hoặc nhiều ảnh (jpg, png, bmp, tiff, gif) theo đúng thứ tự để chuyển thành một tệp PDF, mỗi ảnh một trang theo kích thước gốc.
 
 ### Công nghệ sử dụng
 
@@ -31,7 +35,7 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
 |---|---|
 | Giao diện | WinForms + Guna.UI2 |
 | Hiển thị/Render PDF | PdfiumViewer (PDFium) |
-| Chỉnh sửa cấu trúc PDF (gộp/tách/trích/watermark/nén) | PdfSharp 6.x (giấy phép **AGPLv3**) |
+| Chỉnh sửa cấu trúc PDF (gộp/tách/trích/watermark/nén/mật khẩu/ảnh→PDF/text ẩn) | PdfSharp 6.x (giấy phép **AGPLv3**) |
 | OCR | Tesseract (.NET wrapper, dữ liệu ngôn ngữ `tessdata_fast`) |
 | Tiền xử lý ảnh OCR | OpenCvSharp4 |
 | Nền tảng | .NET 8, Windows x64 |
@@ -71,6 +75,10 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
     - **Perspective correction** — detects the page boundary and warps it to a clean rectangle (useful for scans/photos).
     - **Shadow removal** — evens out lighting and removes shadowed/dark regions.
     - **Binarization** — increases text/background contrast via adaptive thresholding.
+- **Searchable PDF**: OCRs the whole document and embeds an invisible, selectable/searchable text layer over the original page content, saved as a new PDF file — with a progress indicator for multi-page documents.
+- **Drag & drop + Recent files**: drag a PDF file onto the window to open it instantly; a list of recently opened files is kept and shown under *File → Recent files*.
+- **PDF password protection**: encrypts a file with an open password (with password confirmation), saved as a new PDF file.
+- **Images → PDF**: select one or more images (jpg, png, bmp, tiff, gif) in order to convert them into a single PDF, one page per image at its native size.
 
 ### Tech stack
 
@@ -78,7 +86,7 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
 |---|---|
 | UI | WinForms + Guna.UI2 |
 | PDF rendering | PdfiumViewer (PDFium) |
-| PDF structural editing (merge/split/extract/watermark/compress) | PdfSharp 6.x (**AGPLv3** license) |
+| PDF structural editing (merge/split/extract/watermark/compress/password/images-to-PDF/invisible text) | PdfSharp 6.x (**AGPLv3** license) |
 | OCR | Tesseract (.NET wrapper, `tessdata_fast` language data) |
 | OCR image preprocessing | OpenCvSharp4 |
 | Platform | .NET 8, Windows x64 |
