@@ -299,6 +299,12 @@ public partial class MainForm
                 rows.Add(ExtractTemplateFieldsFromFile(file, template, engine));
             }
         }
+        catch (Exception ex)
+        {
+            AppLogger.Error("TemplateExtract", "Khởi tạo OCR engine thất bại", ex);
+            MessageBox.Show(this, $"Không khởi tạo được bộ máy OCR:\n{ex.Message}", "Áp dụng Template", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
         finally
         {
             EndProgress();
