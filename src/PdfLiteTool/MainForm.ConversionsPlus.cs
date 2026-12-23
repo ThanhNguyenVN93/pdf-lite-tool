@@ -299,12 +299,21 @@ public partial class MainForm
 
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
-        List<int> pages = scopeCombo.SelectedIndex switch
+        List<int> pages;
+        try
         {
-            0 => Enumerable.Range(1, _pageCount).ToList(),
-            1 => new List<int> { _selectedPage },
-            _ => ParsePageRanges(rangeBox.Text, _pageCount),
-        };
+            pages = scopeCombo.SelectedIndex switch
+            {
+                0 => Enumerable.Range(1, _pageCount).ToList(),
+                1 => new List<int> { _selectedPage },
+                _ => ParsePageRanges(rangeBox.Text, _pageCount),
+            };
+        }
+        catch (FormatException ex)
+        {
+            MessageBox.Show(this, ex.Message, "PDF → Word", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         if (pages.Count == 0)
         {
             MessageBox.Show(this, "Dải trang không hợp lệ.", "PDF → Word", MessageBoxButtons.OK, MessageBoxIcon.Warning);

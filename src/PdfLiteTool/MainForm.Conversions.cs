@@ -123,7 +123,15 @@ public partial class MainForm
         }
         else
         {
-            pages = ParsePageRanges(rangeBox.Text, _pageCount);
+            try
+            {
+                pages = ParsePageRanges(rangeBox.Text, _pageCount);
+            }
+            catch (FormatException ex)
+            {
+                MessageBox.Show(this, ex.Message, "PDF → Ảnh", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (pages.Count == 0)
             {
                 MessageBox.Show(this, "Dải trang không hợp lệ.", "PDF → Ảnh", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -402,7 +410,15 @@ public partial class MainForm
         }
         else
         {
-            pages = ParsePageRanges(rangeBox.Text, _pageCount);
+            try
+            {
+                pages = ParsePageRanges(rangeBox.Text, _pageCount);
+            }
+            catch (FormatException ex)
+            {
+                MessageBox.Show(this, ex.Message, "PDF → TXT", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (pages.Count == 0)
             {
                 MessageBox.Show(this, "Dải trang không hợp lệ.", "PDF → TXT", MessageBoxButtons.OK, MessageBoxIcon.Warning);
