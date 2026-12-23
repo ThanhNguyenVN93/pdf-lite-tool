@@ -151,10 +151,18 @@ public partial class MainForm
             if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
 
             string pass = string.IsNullOrEmpty(pfxPassBox.Text) ? "123456" : pfxPassBox.Text;
-            CreateSelfSignedPfx(cn.Trim(), pass, sfd.FileName);
-            pfxPathBox.Text = sfd.FileName;
-            pfxPassBox.Text = pass;
-            MessageBox.Show(dlg, $"Đã tạo chứng thư tự ký tại:\n{sfd.FileName}\nMật khẩu: {pass}", "Tạo chứng thư thử nghiệm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            try
+            {
+                CreateSelfSignedPfx(cn.Trim(), pass, sfd.FileName);
+                pfxPathBox.Text = sfd.FileName;
+                pfxPassBox.Text = pass;
+                MessageBox.Show(dlg, $"Đã tạo chứng thư tự ký tại:\n{sfd.FileName}\nMật khẩu: {pass}", "Tạo chứng thư thử nghiệm", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("DigitalSignature", "Tạo chứng thư thử nghiệm thất bại", ex);
+                MessageBox.Show(dlg, $"Tạo chứng thư thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         };
 
         signBtn.Click += (_, _) =>
