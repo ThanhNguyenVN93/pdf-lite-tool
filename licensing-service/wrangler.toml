@@ -6,7 +6,7 @@ compatibility_date = "2024-11-01"
 [vars]
 PRICE_VND = 199000
 BANK_BIN = "970415"               # VietinBank
-BANK_ACCOUNT_NO = "0397474464"
+BANK_ACCOUNT_NO = "106879819238"
 BANK_ACCOUNT_NAME = "NGUYEN MINH THANH"
 RESEND_FROM_EMAIL = "pro@nguyenthanhdev.com"
 ALLOWED_ORIGIN = "https://nguyenthanhdev.com"
@@ -15,7 +15,7 @@ ALLOWED_ORIGIN = "https://nguyenthanhdev.com"
 #   wrangler kv namespace create ORDERS_KV
 [[kv_namespaces]]
 binding = "ORDERS_KV"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "16a176f7355e4d04903f379533f2b9c4"
 
 # Secrets (KHÔNG khai báo giá trị ở đây — set bằng lệnh `wrangler secret put <TÊN>`):
 #   PDFLITE_PRIVATE_KEY_PEM   - private key ký license (file pdflite_private_key_pkcs8.pem)

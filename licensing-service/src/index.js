@@ -106,9 +106,11 @@ async function sendLicenseEmail(toEmail, licenseKey, env) {
 }
 
 function buildQrUrl(orderId, amount, env) {
+  // VietinBank qua SePay yêu cầu nội dung chuyển khoản phải bắt đầu bằng "SEVQR"
+  // để SePay nhận được báo biến động số dư, nếu không webhook sẽ không bao giờ bắn.
   const params = new URLSearchParams({
     amount: String(amount),
-    addInfo: orderId,
+    addInfo: `SEVQR ${orderId}`,
     accountName: env.BANK_ACCOUNT_NAME,
   });
   return `https://img.vietqr.io/image/${env.BANK_BIN}-${env.BANK_ACCOUNT_NO}-compact2.png?${params.toString()}`;
