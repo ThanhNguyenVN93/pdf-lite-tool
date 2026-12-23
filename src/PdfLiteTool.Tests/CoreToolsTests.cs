@@ -494,4 +494,72 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
         var hits = MainForm.FindMatchesInPageText("x.pdf", 1, "", new Regex("abc"));
         Assert.Empty(hits);
     }
+
+    [Theory]
+    [InlineData(1, "I")]
+    [InlineData(4, "IV")]
+    [InlineData(9, "IX")]
+    [InlineData(2026, "MMXXVI")]
+    [InlineData(0, "0")]
+    public void ToRomanNumeral_ConvertsCorrectly(int number, string expected)
+    {
+        Assert.Equal(expected, MainForm.ToRomanNumeral(number));
+    }
+
+    [Theory]
+    [InlineData(5, "Số Ả Rập (1, 2, 3)", "5")]
+    [InlineData(4, "La Mã thường (i, ii, iii)", "iv")]
+    [InlineData(4, "La Mã HOA (I, II, III)", "IV")]
+    [InlineData(4, "Không đánh số", "")]
+    public void FormatSectionPageNumber_UsesSelectedStyle(int number, string style, string expected)
+    {
+        Assert.Equal(expected, MainForm.FormatSectionPageNumber(number, style));
+    }
+
+    [Fact]
+    public void FindSectionForPage_ReturnsFirstMatchingSection()
+    {
+        var sections = new List<MainForm.PageNumberSection>
+        {
+            new() { FromPage = 1, ToPage = 4, Style = "La Mã thường (i, ii, iii)", StartAt = 1 },
+            new() { FromPage = 5, ToPage = 20, Style = "Số Ả Rập (1, 2, 3)", StartAt = 1 },
+        };
+
+        var introSection = MainForm.FindSectionForPage(sections, 3);
+        Assert.NotNull(introSection);
+        Assert.Equal("La Mã thường (i, ii, iii)", introSection!.Style);
+
+        var bodySection = MainForm.FindSectionForPage(sections, 10);
+        Assert.NotNull(bodySection);
+        Assert.Equal("Số Ả Rập (1, 2, 3)", bodySection!.Style);
+
+        Assert.Null(MainForm.FindSectionForPage(sections, 99));
+    }
+
+    [Fact]
+    public void ComputeCropRect_ClampsWithinBitmapBounds()
+    {
+        var field = new MainForm.TemplateFieldDef { X = 0.9, Y = 0.9, W = 0.5, H = 0.5 };
+
+        var rect = MainForm.ComputeCropRect(field, 1000, 800);
+
+        Assert.True(rect.X >= 0 && rect.X < 1000);
+        Assert.True(rect.Y >= 0 && rect.Y < 800);
+        Assert.True(rect.X + rect.Width <= 1000);
+        Assert.True(rect.Y + rect.Height <= 800);
+        Assert.True(rect.Width >= 1 && rect.Height >= 1);
+    }
+
+    [Fact]
+    public void ComputeCropRect_NormalRegionMapsProportionally()
+    {
+        var field = new MainForm.TemplateFieldDef { X = 0.1, Y = 0.2, W = 0.3, H = 0.1 };
+
+        var rect = MainForm.ComputeCropRect(field, 1000, 1000);
+
+        Assert.Equal(100, rect.X);
+        Assert.Equal(200, rect.Y);
+        Assert.Equal(300, rect.Width);
+        Assert.Equal(100, rect.Height);
+    }
 }

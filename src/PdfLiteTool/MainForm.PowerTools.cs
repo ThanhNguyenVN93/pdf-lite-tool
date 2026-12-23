@@ -29,6 +29,9 @@ public partial class MainForm
             new("Trang chủ", "So sánh từng Pixel bằng OpenCV (Visual Diff)", "pixel visual diff opencv", OpenVisualPixelDiffDialog),
             new("Trang chủ", "So sánh hàng loạt nhiều cặp file (Batch Compare)", "batch compare so sanh hang loat", OpenBatchCompareDialog),
             new("Trang chủ", "Tìm kiếm nâng cao nhiều tệp PDF (Multi-file Search)", "search tim kiem da file multi", OpenMultiFileSearchDialog),
+            new("Trang chủ", "Đánh số trang nâng cao theo Section (La Mã/Ả Rập)", "section page number danh so trang la ma", OpenSectionedPageNumberingDialog),
+            new("Trang chủ", "Thiết kế Template trích xuất dữ liệu (vẽ vùng OCR)", "template field extraction ocr khoanh vung", OpenTemplateFieldDesignerDialog),
+            new("Trang chủ", "Áp dụng Template trích xuất cho hàng loạt file", "template apply batch xuat excel hoa don", OpenApplyFieldTemplateDialog),
 
             new("Trang PDF", "Gộp nhiều tệp PDF", "merge gop pdf", MergePdfFiles),
             new("Trang PDF", "Đóng gói bộ hồ sơ có Mục lục tự động (Portfolio)", "portfolio muc luc auto toc", OpenAutoTocPortfolioDialog),

@@ -3024,7 +3024,7 @@ public partial class MainForm
         {
             Text = "Đổi khổ giấy tùy chỉnh (Resize PDF)",
             Width = 410,
-            Height = 290,
+            Height = 360,
             StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false,
             MaximizeBox = false,
@@ -3038,6 +3038,7 @@ public partial class MainForm
         var sizeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360, Margin = new Padding(0, 4, 0, 10) };
         sizeCombo.Items.AddRange(new object[]
         {
+            "A3 (297 × 420 mm)",
             "A5 (148 × 210 mm)",
             "B5 (176 × 250 mm)",
             "B4 (250 × 353 mm)",
@@ -3045,7 +3046,7 @@ public partial class MainForm
             "Legal (215.9 × 355.6 mm)",
             "Nhập kích thước tùy chỉnh (mm)",
         });
-        sizeCombo.SelectedIndex = 0;
+        sizeCombo.SelectedIndex = 1;
         layout.Controls.Add(sizeCombo);
 
         var customRow = new FlowLayoutPanel { Width = 360, Height = 32, WrapContents = false, Enabled = false, Margin = new Padding(0, 0, 0, 10) };
@@ -3057,13 +3058,31 @@ public partial class MainForm
         customRow.Controls.Add(hNum);
         layout.Controls.Add(customRow);
 
-        sizeCombo.SelectedIndexChanged += (_, _) =>
-        {
-            customRow.Enabled = sizeCombo.SelectedIndex == 5;
-        };
-
-        var autoOrientCheck = new CheckBox { Text = "Tự động xoay khổ Ngang/Dọc theo trang gốc", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 0, 14) };
+        var autoOrientCheck = new CheckBox { Text = "Tự động xoay khổ Ngang/Dọc theo trang gốc", AutoSize = true, Checked = true, Margin = new Padding(0, 0, 0, 10) };
         layout.Controls.Add(autoOrientCheck);
+
+        layout.Controls.Add(new Label { Text = "— hoặc —", AutoSize = true, ForeColor = UiTheme.TextMuted, Margin = new Padding(0, 0, 0, 6) });
+
+        var percentCheck = new CheckBox { Text = "Co giãn theo tỷ lệ % (giữ nguyên khổ gốc đã nhân tỷ lệ)", AutoSize = true, Checked = false, Margin = new Padding(0, 0, 0, 6) };
+        layout.Controls.Add(percentCheck);
+
+        var percentRow = new FlowLayoutPanel { Width = 360, Height = 32, WrapContents = false, Enabled = false, Margin = new Padding(0, 0, 0, 14) };
+        percentRow.Controls.Add(new Label { Text = "Tỷ lệ phóng/thu (%):", AutoSize = true, Padding = new Padding(0, 5, 4, 0) });
+        var percentNum = new NumericUpDown { Minimum = 10, Maximum = 500, Value = 100, DecimalPlaces = 1, Width = 76 };
+        percentRow.Controls.Add(percentNum);
+        layout.Controls.Add(percentRow);
+
+        void SyncModeEnabled()
+        {
+            bool usePercent = percentCheck.Checked;
+            percentRow.Enabled = usePercent;
+            sizeCombo.Enabled = !usePercent;
+            customRow.Enabled = !usePercent && sizeCombo.SelectedIndex == 6;
+            autoOrientCheck.Enabled = !usePercent;
+        }
+        sizeCombo.SelectedIndexChanged += (_, _) => SyncModeEnabled();
+        percentCheck.CheckedChanged += (_, _) => SyncModeEnabled();
+        SyncModeEnabled();
 
         var btns = new FlowLayoutPanel { Width = 360, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
         var cancelBtn = UiTheme.CreateSecondaryButton("Huỷ", 84, 32);
@@ -3079,21 +3098,26 @@ public partial class MainForm
 
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
+        bool usePercent = percentCheck.Checked;
+        double percent = (double)percentNum.Value;
+
         (double targetWmm, double targetHmm) = sizeCombo.SelectedIndex switch
         {
-            0 => (148.0, 210.0),
-            1 => (176.0, 250.0),
-            2 => (250.0, 353.0),
-            3 => (215.9, 279.4),
-            4 => (215.9, 355.6),
+            0 => (297.0, 420.0),
+            1 => (148.0, 210.0),
+            2 => (176.0, 250.0),
+            3 => (250.0, 353.0),
+            4 => (215.9, 279.4),
+            5 => (215.9, 355.6),
             _ => ((double)wNum.Value, (double)hNum.Value),
         };
 
+        string sizeSuffix = usePercent ? $"{percent:0.#}pct" : $"{(int)targetWmm}x{(int)targetHmm}mm";
         using var saveDlg = new SaveFileDialog
         {
             Filter = "Tệp PDF (*.pdf)|*.pdf",
             Title = "Lưu tệp PDF sau khi đổi khổ giấy",
-            FileName = $"{Path.GetFileNameWithoutExtension(_filePath)}_{(int)targetWmm}x{(int)targetHmm}mm.pdf",
+            FileName = $"{Path.GetFileNameWithoutExtension(_filePath)}_{sizeSuffix}.pdf",
         };
         if (saveDlg.ShowDialog(this) != DialogResult.OK) return;
 
@@ -3106,16 +3130,27 @@ public partial class MainForm
             for (int i = 0; i < form.PageCount; i++)
             {
                 form.PageNumber = i + 1;
-                bool srcLandscape = form.PointWidth > form.PointHeight;
-                double pw = (autoOrientCheck.Checked && srcLandscape ? Math.Max(targetWmm, targetHmm) : targetWmm) * mmToPt;
-                double ph = (autoOrientCheck.Checked && srcLandscape ? Math.Min(targetWmm, targetHmm) : targetHmm) * mmToPt;
-                if (autoOrientCheck.Checked && !srcLandscape && pw > ph) (pw, ph) = (ph, pw);
+                double pw, ph, scale;
+
+                if (usePercent)
+                {
+                    scale = percent / 100.0;
+                    pw = form.PointWidth * scale;
+                    ph = form.PointHeight * scale;
+                }
+                else
+                {
+                    bool srcLandscape = form.PointWidth > form.PointHeight;
+                    pw = (autoOrientCheck.Checked && srcLandscape ? Math.Max(targetWmm, targetHmm) : targetWmm) * mmToPt;
+                    ph = (autoOrientCheck.Checked && srcLandscape ? Math.Min(targetWmm, targetHmm) : targetHmm) * mmToPt;
+                    if (autoOrientCheck.Checked && !srcLandscape && pw > ph) (pw, ph) = (ph, pw);
+                    scale = Math.Min(pw / form.PointWidth, ph / form.PointHeight);
+                }
 
                 var page = outDoc.AddPage();
                 page.Width = XUnit.FromPoint(pw);
                 page.Height = XUnit.FromPoint(ph);
 
-                double scale = Math.Min(pw / form.PointWidth, ph / form.PointHeight);
                 double dw = form.PointWidth * scale;
                 double dh = form.PointHeight * scale;
                 using var gfx = XGraphics.FromPdfPage(page);
@@ -3123,7 +3158,7 @@ public partial class MainForm
             }
 
             outDoc.Save(saveDlg.FileName);
-            AppLogger.Info("ResizePdf", $"Đã đổi khổ giấy {targetWmm}x{targetHmm}mm -> '{saveDlg.FileName}'");
+            AppLogger.Info("ResizePdf", usePercent ? $"Đã co giãn {percent}% -> '{saveDlg.FileName}'" : $"Đã đổi khổ giấy {targetWmm}x{targetHmm}mm -> '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã đổi khổ giấy thành công -> \"{Path.GetFileName(saveDlg.FileName)}\".", "Đổi khổ giấy", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }

@@ -1548,8 +1548,14 @@ public partial class MainForm : Form, IMessageFilter
             coverPageItem.Click += (_, _) => InsertQuickCoverPage();
             var ruledGridItem = new ToolStripMenuItem("Chèn dòng kẻ / Ô lưới ghi chú (Lined / Grid)...") { ToolTipText = "Phủ dòng kẻ ngang, ô ly vuông hoặc chấm bi lên các trang trắng để ghi chú." };
             ruledGridItem.Click += (_, _) => AddRuledOrGridLines();
-            var customSizeItem = new ToolStripMenuItem("Đổi khổ giấy tùy chỉnh (A5, B5, B4, Legal, mm)...") { ToolTipText = "Chuẩn hoá kích thước trang sang A5, B5, B4, Legal hoặc Rộng × Cao (mm) tùy chọn." };
+            var customSizeItem = new ToolStripMenuItem("Đổi khổ giấy tùy chỉnh (A3, A5, B5, B4, Legal, mm, %)...") { ToolTipText = "Chuẩn hoá kích thước trang sang A3, A5, B5, B4, Legal, Rộng × Cao (mm) tùy chọn, hoặc co giãn theo tỷ lệ % tuỳ ý." };
             customSizeItem.Click += (_, _) => ResizeToCustomPageSize();
+            var sectionPageNumItem = new ToolStripMenuItem("Đánh số trang nâng cao theo Section (La Mã/Ả Rập)...") { ToolTipText = "Khai báo nhiều dải trang với kiểu số (La Mã/Ả Rập) và điểm bắt đầu riêng, vd: i,ii,iii cho mục lục rồi 1,2,3 cho nội dung." };
+            sectionPageNumItem.Click += (_, _) => OpenSectionedPageNumberingDialog();
+            var templateDesignItem = new ToolStripMenuItem("Thiết kế Template trích xuất dữ liệu (vẽ vùng OCR)...") { ToolTipText = "Khoanh vùng cố định trên trang mẫu (Số hoá đơn, Ngày, Tổng tiền...) và lưu thành Template." };
+            templateDesignItem.Click += (_, _) => OpenTemplateFieldDesignerDialog();
+            var templateApplyItem = new ToolStripMenuItem("Áp dụng Template trích xuất cho hàng loạt file -> Excel...") { ToolTipText = "Chọn Template đã lưu và áp dụng hàng loạt lên các PDF cùng bố cục, xuất kết quả ra Excel." };
+            templateApplyItem.Click += (_, _) => OpenApplyFieldTemplateDialog();
             var preflightItem = new ToolStripMenuItem("Kiểm tra lỗi trước khi in (Print Preflight)...") { ToolTipText = "Kiểm tra lẫn khổ giấy, nội dung sát mép < 4 mm và trang trắng trước khi in." };
             preflightItem.Click += (_, _) => RunPrintPreflightCheck();
             var batchPrintItem = new ToolStripMenuItem("Hàng đợi In hàng loạt nhiều tệp (Batch Print)...") { ToolTipText = "Chọn nhiều PDF, sắp xếp thứ tự và gửi in tất cả trong 1 lượt." };
@@ -1588,6 +1594,10 @@ public partial class MainForm : Form, IMessageFilter
                 regionPrintItem,
                 preflightItem,
                 batchPrintItem,
+                new ToolStripSeparator(),
+                sectionPageNumItem,
+                templateDesignItem,
+                templateApplyItem,
             });
         });
         flow.Controls.Add(pageProBtn);
