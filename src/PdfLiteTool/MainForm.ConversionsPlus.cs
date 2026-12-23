@@ -464,22 +464,23 @@ public partial class MainForm
                     if (usedOcr) ocrCount++;
 
                     string safeFont = SanitizeXmlText(wordFont);
-                    string pPr = "<w:pPr><w:spacing w:after=\"100\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr>";
                     string rPr = $"<w:rPr><w:rFonts w:ascii=\"{safeFont}\" w:hAnsi=\"{safeFont}\" w:cs=\"{safeFont}\"/><w:sz w:val=\"22\"/></w:rPr>";
                     var paragraphs = MergeWrappedPdfLinesToParagraphs(text);
-                    foreach (var para in paragraphs)
+                    for (int paraIdx = 0; paraIdx < paragraphs.Count; paraIdx++)
                     {
+                        string pbTag = (preservePageBreaks && pIdx > 0 && paraIdx == 0) ? "<w:pageBreakBefore/>" : "";
+                        string pPr = $"<w:pPr>{pbTag}<w:spacing w:after=\"100\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr>";
                         docBody.Append("<w:p>");
                         docBody.Append(pPr);
                         docBody.Append("<w:r>");
                         docBody.Append(rPr);
                         docBody.Append("<w:t xml:space=\"preserve\">");
-                        docBody.Append(SanitizeXmlText(para));
+                        docBody.Append(SanitizeXmlText(paragraphs[paraIdx]));
                         docBody.Append("</w:t></w:r></w:p>");
                     }
                 }
 
-                if ((imageLayoutMode || preservePageBreaks) && pIdx < pages.Count - 1)
+                if (imageLayoutMode && pIdx < pages.Count - 1)
                 {
                     docBody.Append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
                 }
