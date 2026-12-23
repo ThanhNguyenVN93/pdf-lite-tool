@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using PdfSharp.Fonts;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
@@ -460,5 +461,37 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
         {
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    [Fact]
+    public void FindMatchesInPageText_PlainKeyword_ReturnsSnippetWithContext()
+    {
+        string text = "Điều khoản thanh toán: Bên B phải thanh toán trong vòng 30 ngày kể từ ngày nhận hoá đơn hợp lệ.";
+        var pattern = new Regex(Regex.Escape("thanh toán"), RegexOptions.IgnoreCase);
+
+        var hits = MainForm.FindMatchesInPageText(@"C:\hopdong\HD001.pdf", 3, text, pattern);
+
+        Assert.Equal(2, hits.Count);
+        Assert.All(hits, h => Assert.Equal("HD001.pdf", h.FileName));
+        Assert.All(hits, h => Assert.Equal(3, h.Page));
+        Assert.Contains("thanh toán", hits[0].Snippet, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void FindMatchesInPageText_CapsAtFiveHitsPerPage()
+    {
+        string text = string.Join(" ", Enumerable.Repeat("số", 20));
+        var pattern = new Regex("số");
+
+        var hits = MainForm.FindMatchesInPageText("rep.pdf", 1, text, pattern);
+
+        Assert.Equal(5, hits.Count);
+    }
+
+    [Fact]
+    public void FindMatchesInPageText_EmptyText_ReturnsNoHits()
+    {
+        var hits = MainForm.FindMatchesInPageText("x.pdf", 1, "", new Regex("abc"));
+        Assert.Empty(hits);
     }
 }

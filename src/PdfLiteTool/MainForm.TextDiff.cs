@@ -24,9 +24,9 @@ public partial class MainForm
     // ---------------------------------------------------------------
     // 4. So sánh khác biệt văn bản giữa 2 phiên bản PDF (Text Diff)
     // ---------------------------------------------------------------
-    private void OpenTextDiffCompareDialog(string? preselectedRightPath = null)
+    private void OpenTextDiffCompareDialog(string? preselectedRightPath = null, string? preselectedLeftPath = null)
     {
-        string? leftPath = _filePath;
+        string? leftPath = preselectedLeftPath ?? _filePath;
         if (string.IsNullOrEmpty(leftPath) || !File.Exists(leftPath))
         {
             using var ofd1 = new OpenFileDialog

@@ -27,6 +27,8 @@ public partial class MainForm
             new("Trang chủ", "So sánh 2 tệp PDF cạnh nhau (Split View)", "compare split view so sanh", OpenComparePdfDialog),
             new("Trang chủ", "So sánh khác biệt văn bản (Text Diff)", "text diff so sanh chu", () => OpenTextDiffCompareDialog()),
             new("Trang chủ", "So sánh từng Pixel bằng OpenCV (Visual Diff)", "pixel visual diff opencv", OpenVisualPixelDiffDialog),
+            new("Trang chủ", "So sánh hàng loạt nhiều cặp file (Batch Compare)", "batch compare so sanh hang loat", OpenBatchCompareDialog),
+            new("Trang chủ", "Tìm kiếm nâng cao nhiều tệp PDF (Multi-file Search)", "search tim kiem da file multi", OpenMultiFileSearchDialog),
 
             new("Trang PDF", "Gộp nhiều tệp PDF", "merge gop pdf", MergePdfFiles),
             new("Trang PDF", "Đóng gói bộ hồ sơ có Mục lục tự động (Portfolio)", "portfolio muc luc auto toc", OpenAutoTocPortfolioDialog),

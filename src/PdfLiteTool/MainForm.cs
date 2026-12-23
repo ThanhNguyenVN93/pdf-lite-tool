@@ -1346,6 +1346,9 @@ public partial class MainForm : Form, IMessageFilter
                 menu.Items.Add("So sánh 2 tệp PDF cạnh nhau (Split View)...", null, (_, _) => OpenComparePdfDialog());
                 menu.Items.Add("So sánh khác biệt văn bản (Text Diff)...", null, (_, _) => OpenTextDiffCompareDialog());
                 menu.Items.Add("So sánh từng Pixel bằng OpenCV (Visual Diff)...", null, (_, _) => OpenVisualPixelDiffDialog());
+                menu.Items.Add("So sánh hàng loạt nhiều cặp file (Batch Compare)...", null, (_, _) => OpenBatchCompareDialog());
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Tìm kiếm nâng cao nhiều tệp PDF (Multi-file Search)...", null, (_, _) => OpenMultiFileSearchDialog());
             });
         flow.Controls.Add(compareBtn);
 
