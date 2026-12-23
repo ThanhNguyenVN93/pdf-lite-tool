@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -6,6 +7,8 @@ namespace PdfLiteTool;
 
 internal static class LicenseManager
 {
+    private const string ActivateUrl = "https://pdflite-licensing.pdflite.workers.dev/api/activate";
+
     private const string PublicKeyXml =
         "<RSAKeyValue><Modulus>ypNimuLLpY+YbNYKtYd0SKVQ5V9Vvq/IyGE1ickHCT4uPSG4vjjIvRElzJnC+kBJMbhlo6udFF89VoFFaYglBjp4j93IcXI22qs4UoAPVgEUOjAYr2vpa4Ur0skRCx25IX0pb5AsHCTRsFfqK/H6WCgiOCsPr/FsufVEkzw65kh2rvpE7Re4pheA9RbL+SQc65Q+eboYyd9KftpLp2AeKKt8Iq3TjKEZohh0cTzaLGjsLY7wps6ahFnzDkGT74//yRgrWn1dotQNWjCSwKbM/Jp+1eCdxjXOwM7852I6d/qhZIPBqxq0yrGl6/dUf9ZIQXtUYZDIR6UpcxIRjqRgqQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
 
@@ -125,18 +128,43 @@ internal static class LicenseManager
         }
     }
 
-    public static bool ActivateLicense(string keyString, out string message)
+    public static async Task<(bool Success, string Message)> ActivateLicenseAsync(string keyString)
     {
         if (!VerifyKeyString(keyString, out string customer, out string err))
         {
-            message = err;
-            return false;
+            return (false, err);
+        }
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var body = JsonSerializer.Serialize(new { key = keyString.Trim(), deviceId = DeviceId.Get() });
+            using var content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync(ActivateUrl, content).ConfigureAwait(false);
+            string responseText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var result = JsonSerializer.Deserialize<ActivateResponse>(
+                responseText, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+            if (result == null || !result.Ok)
+            {
+                string reason = result?.Error ?? "Không thể kích hoạt (phản hồi không hợp lệ từ máy chủ).";
+                return (false, reason);
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Không thể kết nối máy chủ kích hoạt. Kiểm tra Internet và thử lại.\n({ex.Message})");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(LicenseFilePath)!);
         File.WriteAllText(LicenseFilePath, keyString.Trim(), Encoding.UTF8);
-        message = $"Kích hoạt thành công bản PRO cho: {customer}";
-        return true;
+        return (true, $"Kích hoạt thành công bản PRO cho: {customer}");
+    }
+
+    private sealed class ActivateResponse
+    {
+        public bool Ok { get; set; }
+        public string? Error { get; set; }
     }
 
 #if !COMMERCIAL
@@ -229,17 +257,29 @@ internal static class LicenseManager
         var activateBtn = new Button { Text = "Kích hoạt PRO", Width = 135, Height = 32 };
 
         bool activated = false;
-        activateBtn.Click += (_, _) =>
+        activateBtn.Click += async (_, _) =>
         {
-            if (ActivateLicense(keyBox.Text, out string msg))
+            activateBtn.Enabled = false;
+            string originalText = activateBtn.Text;
+            activateBtn.Text = "Đang kích hoạt...";
+            try
             {
-                activated = true;
-                MessageBox.Show(dlg, msg, "Kích hoạt PRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                dlg.DialogResult = DialogResult.OK;
+                (bool success, string msg) = await ActivateLicenseAsync(keyBox.Text);
+                if (success)
+                {
+                    activated = true;
+                    MessageBox.Show(dlg, msg, "Kích hoạt PRO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    dlg.DialogResult = DialogResult.OK;
+                }
+                else
+                {
+                    MessageBox.Show(dlg, msg, "Kích hoạt thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
-            else
+            finally
             {
-                MessageBox.Show(dlg, msg, "Kích hoạt thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                activateBtn.Enabled = true;
+                activateBtn.Text = originalText;
             }
         };
 

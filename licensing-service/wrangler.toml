@@ -10,6 +10,19 @@ BANK_ACCOUNT_NO = "106879819238"
 BANK_ACCOUNT_NAME = "NGUYEN MINH THANH"
 RESEND_FROM_EMAIL = "pro@nguyenthanhdev.com"
 ALLOWED_ORIGIN = "https://nguyenthanhdev.com"
+# Public key khớp với PublicKeyXml trong LicenseManager.cs — không nhạy cảm, dùng để Worker
+# tự xác thực chữ ký license khi giới hạn số thiết bị kích hoạt (/api/activate).
+PUBLIC_KEY_PEM = """
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAypNimuLLpY+YbNYKtYd0
+SKVQ5V9Vvq/IyGE1ickHCT4uPSG4vjjIvRElzJnC+kBJMbhlo6udFF89VoFFaYgl
+Bjp4j93IcXI22qs4UoAPVgEUOjAYr2vpa4Ur0skRCx25IX0pb5AsHCTRsFfqK/H6
+WCgiOCsPr/FsufVEkzw65kh2rvpE7Re4pheA9RbL+SQc65Q+eboYyd9KftpLp2Ae
+KKt8Iq3TjKEZohh0cTzaLGjsLY7wps6ahFnzDkGT74//yRgrWn1dotQNWjCSwKbM
+/Jp+1eCdxjXOwM7852I6d/qhZIPBqxq0yrGl6/dUf9ZIQXtUYZDIR6UpcxIRjqRg
+qQIDAQAB
+-----END PUBLIC KEY-----
+"""
 
 # Tạo KV namespace rồi dán id vào đây:
 #   wrangler kv namespace create ORDERS_KV

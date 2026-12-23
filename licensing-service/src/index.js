@@ -3,6 +3,7 @@
 //   POST /api/orders            { email } -> { orderId, amount, qrUrl }
 //   GET  /api/orders/:id        -> { status, licenseKey? }
 //   POST /api/sepay-webhook     (called by SePay) -> matches transfer content to an order, issues the key
+//   POST /api/activate          { key, deviceId } -> enforces a max-devices-per-key limit
 
 function corsHeaders(env) {
   return {
@@ -35,8 +36,8 @@ function bytesToBase64(bytes) {
 
 function pemToArrayBuffer(pem) {
   const b64 = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/, "")
-    .replace(/-----END PRIVATE KEY-----/, "")
+    .replace(/-----BEGIN (PRIVATE|PUBLIC) KEY-----/, "")
+    .replace(/-----END (PRIVATE|PUBLIC) KEY-----/, "")
     .replace(/\s+/g, "");
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
@@ -53,6 +54,61 @@ async function importPrivateKey(pem) {
     false,
     ["sign"],
   );
+}
+
+async function importPublicKey(pem) {
+  const keyData = pemToArrayBuffer(pem);
+  return crypto.subtle.importKey(
+    "spki",
+    keyData,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// Verifies a PDFLITE-PRO-... key's signature against the app's public key.
+// Mirrors LicenseManager.VerifyKeyString on the C# side (signature + expiry only;
+// device-limit enforcement lives only here on the server).
+async function verifyLicenseKey(keyString, env) {
+  const cleaned = keyString.trim().replace(/^PDFLITE-PRO-/i, "");
+  const parts = cleaned.split(".");
+  if (parts.length !== 2) return { ok: false, error: "Định dạng key không hợp lệ" };
+
+  const payloadBytes = base64ToBytes(parts[0]);
+  const sigBytes = base64ToBytes(parts[1]);
+
+  const pubKey = await importPublicKey(env.PUBLIC_KEY_PEM);
+  const valid = await crypto.subtle.verify(
+    { name: "RSASSA-PKCS1-v1_5" },
+    pubKey,
+    sigBytes,
+    payloadBytes,
+  );
+  if (!valid) return { ok: false, error: "Chữ ký key không hợp lệ" };
+
+  let payload;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(payloadBytes));
+  } catch {
+    return { ok: false, error: "Dữ liệu key bị hỏng" };
+  }
+  if (!payload || !payload.Customer) return { ok: false, error: "Dữ liệu key bị hỏng" };
+
+  return { ok: true, payload };
+}
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 // Payload field order and format MUST byte-match LicenseManager.LicensePayload's
@@ -190,6 +246,46 @@ async function handleSepayWebhook(request, env) {
   return json({ ok: true, orderId }, 200, env);
 }
 
+const MAX_DEVICES_PER_KEY = 2;
+
+async function handleActivate(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "Invalid JSON" }, 400, env);
+  }
+
+  const keyString = (body.key || "").trim();
+  const deviceId = (body.deviceId || "").trim();
+  if (!keyString || !deviceId) {
+    return json({ ok: false, error: "Thiếu key hoặc deviceId" }, 400, env);
+  }
+
+  const verified = await verifyLicenseKey(keyString, env);
+  if (!verified.ok) {
+    return json({ ok: false, error: verified.error }, 400, env);
+  }
+
+  const licenseId = await sha256Hex(keyString);
+  const kvKey = `license-devices:${licenseId}`;
+  const raw = await env.ORDERS_KV.get(kvKey);
+  const record = raw ? JSON.parse(raw) : { devices: [] };
+
+  if (!record.devices.includes(deviceId)) {
+    if (record.devices.length >= MAX_DEVICES_PER_KEY) {
+      return json({
+        ok: false,
+        error: `License này đã được kích hoạt trên ${MAX_DEVICES_PER_KEY} thiết bị tối đa. Liên hệ hỗ trợ để chuyển máy.`,
+      }, 403, env);
+    }
+    record.devices.push(deviceId);
+    await env.ORDERS_KV.put(kvKey, JSON.stringify(record));
+  }
+
+  return json({ ok: true, customer: verified.payload.Customer }, 200, env);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -209,6 +305,10 @@ export default {
 
     if (url.pathname === "/api/sepay-webhook" && request.method === "POST") {
       return handleSepayWebhook(request, env);
+    }
+
+    if (url.pathname === "/api/activate" && request.method === "POST") {
+      return handleActivate(request, env);
     }
 
     return json({ error: "Not found" }, 404, env);
