@@ -139,6 +139,7 @@ public partial class MainForm
         _searchMatchIndex = -1;
         _lastSearchQuery = "";
         _searchCountLabel.Text = "";
+        ClearSearchHighlightBounds();
     }
 
     private void ApplySearchBarTheme()
@@ -181,6 +182,7 @@ public partial class MainForm
         if (_searchMatches.Count == 0)
         {
             _searchCountLabel.Text = "0 / 0";
+            ClearSearchHighlightBounds();
             return;
         }
 
@@ -202,7 +204,8 @@ public partial class MainForm
         if (_searchMatchIndex < 0 || _searchMatchIndex >= _searchMatches.Count) return;
         var match = _searchMatches[_searchMatchIndex];
         _searchCountLabel.Text = $"{_searchMatchIndex + 1} / {_searchMatches.Count}";
-        SetSelectedPage(match.Page + 1);
+        NavigateToPage(match.Page + 1, recordHistory: true);
+        RebuildSearchHighlightBounds();
     }
 
     // ---------------------------------------------------------------
@@ -264,121 +267,7 @@ public partial class MainForm
         }
     }
 
-    // ---------------------------------------------------------------
-    // Xuất PDF → Ảnh (PNG / JPG)
-    // ---------------------------------------------------------------
-    private void ExportPdfToImages()
-    {
-        if (_document == null || _filePath == null || _pageCount == 0)
-        {
-            MessageBox.Show(this, "Hãy mở một tệp PDF trước khi xuất ra ảnh.", "PDF → Ảnh", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        using var dlg = new Form
-        {
-            Text = "Xuất PDF ra ảnh",
-            Width = 360,
-            Height = 230,
-            StartPosition = FormStartPosition.CenterParent,
-            MinimizeBox = false,
-            MaximizeBox = false,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-        };
-
-        var layout = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            Padding = new Padding(14),
-        };
-
-        var scopeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 310, Margin = new Padding(0, 4, 0, 10) };
-        scopeCombo.Items.Add($"Chỉ trang hiện tại (Trang {_selectedPage})");
-        scopeCombo.Items.Add($"Tất cả {_pageCount} trang");
-        scopeCombo.SelectedIndex = 0;
-
-        var formatCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
-        formatCombo.Items.AddRange(new object[] { "PNG (nét)", "JPG (nhẹ)" });
-        formatCombo.SelectedIndex = 0;
-
-        var dpiCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145, Margin = new Padding(14, 0, 0, 0) };
-        dpiCombo.Items.AddRange(new object[] { "150 DPI", "200 DPI", "300 DPI" });
-        dpiCombo.SelectedIndex = 1;
-
-        var optRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, Margin = new Padding(0, 0, 0, 14) };
-        optRow.Controls.Add(formatCombo);
-        optRow.Controls.Add(dpiCombo);
-
-        layout.Controls.Add(new Label { Text = "Phạm vi xuất:", AutoSize = true });
-        layout.Controls.Add(scopeCombo);
-        layout.Controls.Add(new Label { Text = "Định dạng & độ phân giải:", AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
-        layout.Controls.Add(optRow);
-
-        var btns = new FlowLayoutPanel { Width = 310, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
-        var cancelBtn = new Button { Text = "Huỷ", DialogResult = DialogResult.Cancel, Width = 80 };
-        var okBtn = new Button { Text = "Xuất ảnh...", DialogResult = DialogResult.OK, Width = 104 };
-        btns.Controls.Add(cancelBtn);
-        btns.Controls.Add(okBtn);
-        layout.Controls.Add(btns);
-
-        dlg.Controls.Add(layout);
-        dlg.AcceptButton = okBtn;
-        dlg.CancelButton = cancelBtn;
-        UiTheme.StyleDialog(dlg);
-
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-        bool exportAll = scopeCombo.SelectedIndex == 1;
-        bool isPng = formatCombo.SelectedIndex == 0;
-        float dpi = dpiCombo.SelectedIndex switch { 0 => 150f, 2 => 300f, _ => 200f };
-        string ext = isPng ? "png" : "jpg";
-        ImageFormat fmt = isPng ? ImageFormat.Png : ImageFormat.Jpeg;
-        string baseName = Path.GetFileNameWithoutExtension(_filePath);
-
-        try
-        {
-            if (!exportAll)
-            {
-                using var saveDlg = new SaveFileDialog
-                {
-                    Filter = isPng ? "Ảnh PNG (*.png)|*.png" : "Ảnh JPEG (*.jpg)|*.jpg",
-                    FileName = $"{baseName}_trang_{_selectedPage}.{ext}",
-                    Title = "Lưu ảnh trang PDF",
-                };
-                if (saveDlg.ShowDialog(this) != DialogResult.OK) return;
-
-                RenderPageToFile(_selectedPage - 1, dpi, saveDlg.FileName, fmt);
-                MessageBox.Show(this, $"Đã xuất trang {_selectedPage} ra \"{Path.GetFileName(saveDlg.FileName)}\".", "PDF → Ảnh", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            else
-            {
-                using var folderDlg = new FolderBrowserDialog { Description = "Chọn thư mục lưu các ảnh trang PDF" };
-                if (folderDlg.ShowDialog(this) != DialogResult.OK) return;
-
-                for (int i = 0; i < _pageCount; i++)
-                {
-                    string outPath = Path.Combine(folderDlg.SelectedPath, $"{baseName}_trang_{i + 1:D3}.{ext}");
-                    RenderPageToFile(i, dpi, outPath, fmt);
-                }
-                MessageBox.Show(this, $"Đã xuất {_pageCount} ảnh vào:\n{folderDlg.SelectedPath}", "PDF → Ảnh", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Xuất ảnh thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
-
-    private void RenderPageToFile(int pageIndex, float dpi, string outPath, ImageFormat fmt)
-    {
-        var sizePts = _document!.PageSizes[pageIndex];
-        int w = Math.Max(1, (int)Math.Round(sizePts.Width / 72f * dpi));
-        int h = Math.Max(1, (int)Math.Round(sizePts.Height / 72f * dpi));
-        using var img = _document.Render(pageIndex, w, h, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
-        img.Save(outPath, fmt);
-    }
+    // (Đã chuyển ExportPdfToImages sang MainForm.Conversions.cs)
 
     // ---------------------------------------------------------------
     // Xoá trang khỏi PDF
@@ -436,12 +325,14 @@ public partial class MainForm
                 if (!deleteSet.Contains(i + 1)) output.AddPage(input.Pages[i]);
             }
             output.Save(saveDlg.FileName);
+            AppLogger.Info("DeletePages", $"Đã xoá {deleteSet.Count} trang từ '{_filePath}' -> '{saveDlg.FileName}'");
 
             MessageBox.Show(this, $"Đã xoá {deleteSet.Count} trang và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Xoá trang", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("DeletePages", "Xoá trang thất bại", ex);
             MessageBox.Show(this, $"Xoá trang thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -547,11 +438,13 @@ public partial class MainForm
             }
 
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("PageNumbers", $"Đã đánh số {total} trang từ '{_filePath}' -> '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã đánh số {total} trang và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Đánh số trang", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("PageNumbers", "Đánh số trang thất bại", ex);
             MessageBox.Show(this, $"Đánh số trang thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -669,11 +562,13 @@ public partial class MainForm
             }
 
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("Signature", $"Đã chèn chữ ký '{imgDlg.FileName}' vào '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã chèn ảnh chữ ký và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Chèn chữ ký", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("Signature", "Chèn chữ ký thất bại", ex);
             MessageBox.Show(this, $"Chèn chữ ký thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

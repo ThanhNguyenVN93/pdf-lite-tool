@@ -28,14 +28,11 @@ public partial class MainForm
     // ---------------------------------------------------------------
     private void ToggleInvertPdfColors()
     {
-        _invertPdfColors = !_invertPdfColors;
-        _invertToolbarBtn.FillColor = _invertPdfColors ? UiTheme.AccentSoft : RibbonBgColor;
-        _invertToolbarBtn.BorderColor = _invertPdfColors ? UiTheme.AccentBorder : RibbonBgColor;
-        _invertToolbarBtn.ForeColor = _invertPdfColors ? AccentColor : RowLabelColor;
+        var next = _pdfColorFilter == PdfColorFilter.InvertNight ? PdfColorFilter.Normal : PdfColorFilter.InvertNight;
+        SetPdfColorFilter(next);
         var oldImg = _invertToolbarBtn.Image;
-        _invertToolbarBtn.Image = UiIcons.Create(UiIcons.IconKind.Contrast, _invertPdfColors ? AccentColor : RowLabelColor, 15);
+        _invertToolbarBtn.Image = UiIcons.Create(UiIcons.IconKind.Contrast, _pdfColorFilter != PdfColorFilter.Normal ? AccentColor : RowLabelColor, 15);
         oldImg?.Dispose();
-        RenderCurrentPage();
     }
 
     private static Bitmap InvertBitmap(Image src)
@@ -91,7 +88,20 @@ public partial class MainForm
 
     private void PageImage_MouseDown(object? sender, MouseEventArgs e)
     {
-        if (_document == null || e.Button != MouseButtons.Left) return;
+        if (_document == null) return;
+        if (e.Button == MouseButtons.Left && _ttsPickStartMode)
+        {
+            int lPage = _viewMode == ReaderViewMode.TwoPage ? GetTwoPagePair(_selectedPage).LeftPage : _selectedPage;
+            _ = TryStartTtsAtClickAsync(lPage, _pageImage.Size, e.Location);
+            return;
+        }
+        if (TryBeginSmartSnip(_pageImage, e)) return;
+        if (TryBeginTtsRegionSelect(_pageImage, e)) return;
+        if (TryBeginMarqueeZoom(_pageImage, e)) return;
+        if (TryBeginPan(_pageImage, e)) return;
+        if (e.Button == MouseButtons.Right && TryAnnotateMouseDown(e)) return;
+        if (e.Button != MouseButtons.Left) return;
+        if (TryAnnotateMouseDown(e)) return;
         if (_highlightMode)
         {
             _isDraggingHighlight = true;
@@ -104,10 +114,26 @@ public partial class MainForm
             _redactDragStart = e.Location;
             _redactDragRect = Rectangle.Empty;
         }
+        else
+        {
+            int leftPage = _viewMode == ReaderViewMode.TwoPage ? GetTwoPagePair(_selectedPage).LeftPage : _selectedPage;
+            if (TryActivatePdfLink(leftPage, _pageImage.Size, e.Location)) return;
+            if (_isFullscreen && _selectedPage < _pageCount) StepPage(1);
+        }
+    }
+
+    private void PageImage_MouseDoubleClick(object? sender, MouseEventArgs e)
+    {
+        TryAnnotateMouseDoubleClick(e);
     }
 
     private void PageImage_MouseMove(object? sender, MouseEventArgs e)
     {
+        if (TryMoveSmartSnip(_pageImage, e)) return;
+        if (TryMoveTtsRegionSelect(_pageImage, e)) return;
+        if (TryMoveMarqueeZoom(_pageImage, e)) return;
+        if (TryMovePan(_pageImage, e)) return;
+        if (TryAnnotateMouseMove(e)) return;
         if (_isDraggingHighlight)
         {
             int x = Math.Clamp(Math.Min(_highlightDragStart.X, e.X), 0, _pageImage.Width);
@@ -126,10 +152,27 @@ public partial class MainForm
             _redactDragRect = new Rectangle(x, y, r - x, b - y);
             _pageImage.Invalidate();
         }
+        else
+        {
+            int leftPage = _viewMode == ReaderViewMode.TwoPage ? GetTwoPagePair(_selectedPage).LeftPage : _selectedPage;
+            var hoverLink = _document != null && !_highlightMode && !_redactMode
+                ? FindLinkAtPoint(leftPage, _pageImage.Size, e.Location)
+                : null;
+            _pageImage.Cursor = hoverLink != null ? Cursors.Hand : (_handPanMode ? Cursors.Hand : Cursors.Default);
+            UpdateLinkPeekHover(hoverLink, _pageImage.PointToScreen(e.Location));
+            UpdateOverlayMousePosition(_pageImage, e.Location);
+            if (_isFullscreen) NotifyPresentationMouseMove(_pageImage.PointToScreen(e.Location));
+        }
     }
 
     private void PageImage_MouseUp(object? sender, MouseEventArgs e)
     {
+        int leftPage = _viewMode == ReaderViewMode.TwoPage ? GetTwoPagePair(_selectedPage).LeftPage : _selectedPage;
+        if (TryEndSmartSnip(_pageImage, leftPage)) return;
+        if (TryEndTtsRegionSelect(_pageImage, leftPage)) return;
+        if (TryEndMarqueeZoom(_pageImage)) return;
+        if (TryEndPan(_pageImage, e, leftPage, _pageImage.Size)) return;
+        if (TryAnnotateMouseUp(e)) return;
         if (_isDraggingHighlight)
         {
             _isDraggingHighlight = false;
@@ -175,6 +218,9 @@ public partial class MainForm
     private void PageImage_Paint(object? sender, PaintEventArgs e)
     {
         if (_pageImage.Width <= 0 || _pageImage.Height <= 0) return;
+        int leftPage = _viewMode == ReaderViewMode.TwoPage ? GetTwoPagePair(_selectedPage).LeftPage : _selectedPage;
+        DrawSearchHighlightsForPage(e.Graphics, leftPage, _pageImage.Size);
+        DrawTtsHighlightForPage(e.Graphics, leftPage, _pageImage.Size);
 
         using var fill = new SolidBrush(Color.FromArgb(95, 253, 224, 71));
         using var border = new Pen(Color.FromArgb(190, 234, 179, 8), 1.5f);
@@ -216,6 +262,15 @@ public partial class MainForm
         {
             e.Graphics.FillRectangle(Brushes.Black, _redactDragRect);
         }
+
+        if (_isMarqueeZoom && _marqueeTargetPic == _pageImage && _marqueeRect.Width > 2 && _marqueeRect.Height > 2)
+        {
+            DrawMarqueeOverlay(e.Graphics, _marqueeRect);
+        }
+        DrawSmartSnipOverlay(e.Graphics);
+        DrawTtsRegionOverlay(e.Graphics, _pageImage);
+        DrawReaderSpicesOverlay(e.Graphics, _pageImage, _pageImage.Image);
+        DrawAnnotationsOnPageImage(e.Graphics);
     }
 
     private void SaveHighlightsToPdf()
@@ -253,12 +308,14 @@ public partial class MainForm
             }
 
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("Highlight", $"Đã lưu {_pendingHighlights.Count} vùng highlight vào '{saveDlg.FileName}'");
             _pendingHighlights.Clear();
             MessageBox.Show(this, $"Đã lưu Highlight vào \"{Path.GetFileName(saveDlg.FileName)}\".", "Highlight PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("Highlight", "Lưu Highlight thất bại", ex);
             MessageBox.Show(this, $"Lưu Highlight thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -293,13 +350,23 @@ public partial class MainForm
             StartPosition = FormStartPosition.CenterParent,
         })
         {
-            int curPage = Math.Clamp(_selectedPage, 1, Math.Max(_pageCount, rightDoc.PageCount));
+            int leftPage = Math.Clamp(_selectedPage, 1, _pageCount);
+            int rightOffset = 0;
 
             var topBar = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = UiTheme.SurfaceAlt, Padding = new Padding(12, 6, 12, 6) };
-            var prevBtn = new Button { Text = "◀ Trang trước", Width = 110, Height = 30, Dock = DockStyle.Left };
-            var nextBtn = new Button { Text = "Trang sau ▶", Width = 110, Height = 30, Dock = DockStyle.Right };
-            var pageLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+            var prevBtn = new Button { Text = "◀ Trước", Width = 92, Height = 30, Dock = DockStyle.Left };
+            var nextBtn = new Button { Text = "Sau ▶", Width = 92, Height = 30, Dock = DockStyle.Right };
+            var rightShiftPanel = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 2, 8, 0) };
+            var shiftMinusBtn = new Button { Text = "Phải -1", Width = 64, Height = 26 };
+            var shiftPlusBtn = new Button { Text = "Phải +1", Width = 64, Height = 26 };
+            var textDiffBtn = new Button { Text = "So sánh chữ (Diff)", Width = 128, Height = 26 };
+            var syncChk = new CheckBox { Text = "Đồng bộ cuộn", Checked = true, AutoSize = true, Margin = new Padding(8, 5, 4, 0) };
+            textDiffBtn.Click += (_, _) => OpenTextDiffCompareDialog(openDlg.FileName);
+            rightShiftPanel.Controls.AddRange(new Control[] { textDiffBtn, syncChk, shiftMinusBtn, shiftPlusBtn });
+
+            var pageLbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 9.2f, FontStyle.Bold) };
             topBar.Controls.Add(pageLbl);
+            topBar.Controls.Add(rightShiftPanel);
             topBar.Controls.Add(prevBtn);
             topBar.Controls.Add(nextBtn);
 
@@ -312,23 +379,43 @@ public partial class MainForm
             split.Controls.Add(leftPic, 0, 0);
             split.Controls.Add(rightPic, 1, 0);
 
+            int rightPage = Math.Clamp(leftPage + rightOffset, 1, rightDoc.PageCount);
+
             void RenderBoth()
             {
-                int maxP = Math.Max(_pageCount, rightDoc.PageCount);
-                curPage = Math.Clamp(curPage, 1, maxP);
-                pageLbl.Text = $"Trang {curPage} / {maxP}   •   Trái: {_pageCount} trang   |   Phải: {rightDoc.PageCount} trang";
+                leftPage = Math.Clamp(leftPage, 1, _pageCount);
+                if (syncChk.Checked)
+                {
+                    rightPage = Math.Clamp(leftPage + rightOffset, 1, rightDoc.PageCount);
+                }
+                else
+                {
+                    rightPage = Math.Clamp(rightPage, 1, rightDoc.PageCount);
+                }
+                pageLbl.Text = $"Trái: {leftPage}/{_pageCount}   ↔   Phải: {rightPage}/{rightDoc.PageCount}   (Lệch: {rightOffset:+#;-#;0})";
 
                 var oldL = leftPic.Image;
-                leftPic.Image = curPage <= _pageCount ? _document.Render(curPage - 1, 700, 950, 110, 110, false) : null;
+                leftPic.Image = _document.Render(leftPage - 1, 700, 950, 110, 110, false);
                 oldL?.Dispose();
 
                 var oldR = rightPic.Image;
-                rightPic.Image = curPage <= rightDoc.PageCount ? rightDoc.Render(curPage - 1, 700, 950, 110, 110, false) : null;
+                rightPic.Image = rightDoc.Render(rightPage - 1, 700, 950, 110, 110, false);
                 oldR?.Dispose();
             }
 
-            prevBtn.Click += (_, _) => { if (curPage > 1) { curPage--; RenderBoth(); } };
-            nextBtn.Click += (_, _) => { if (curPage < Math.Max(_pageCount, rightDoc.PageCount)) { curPage++; RenderBoth(); } };
+            void StepCompare(int delta)
+            {
+                leftPage = Math.Clamp(leftPage + delta, 1, _pageCount);
+                if (!syncChk.Checked) rightPage = Math.Clamp(rightPage + delta, 1, rightDoc.PageCount);
+                RenderBoth();
+            }
+
+            prevBtn.Click += (_, _) => StepCompare(-1);
+            nextBtn.Click += (_, _) => StepCompare(1);
+            shiftMinusBtn.Click += (_, _) => { rightOffset--; rightPage = Math.Clamp(rightPage - 1, 1, rightDoc.PageCount); RenderBoth(); };
+            shiftPlusBtn.Click += (_, _) => { rightOffset++; rightPage = Math.Clamp(rightPage + 1, 1, rightDoc.PageCount); RenderBoth(); };
+            syncChk.CheckedChanged += (_, _) => { if (syncChk.Checked) rightOffset = rightPage - leftPage; RenderBoth(); };
+            cmpDlg.MouseWheel += (_, me) => StepCompare(me.Delta < 0 ? 1 : -1);
 
             cmpDlg.Controls.Add(split);
             cmpDlg.Controls.Add(topBar);
@@ -437,11 +524,13 @@ public partial class MainForm
             }
 
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("CropPages", $"Đã cắt lề '{_filePath}' -> '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã cắt lề và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Cắt lề PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("CropPages", "Cắt lề thất bại", ex);
             MessageBox.Show(this, $"Cắt lề thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -475,11 +564,13 @@ public partial class MainForm
             using var output = new SharpPdfDocument();
             foreach (var page in input.Pages) output.AddPage(page);
             output.Save(saveDlg.FileName);
+            AppLogger.Info("UnlockPdf", $"Đã gỡ mật khẩu '{openDlg.FileName}' -> '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã gỡ mật khẩu và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Gỡ mật khẩu", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("UnlockPdf", "Gỡ mật khẩu thất bại", ex);
             MessageBox.Show(this, $"Không thể gỡ mật khẩu (sai mật khẩu hoặc không hỗ trợ):\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -550,12 +641,14 @@ public partial class MainForm
             doc.Info.Subject = subjectBox.Text;
             doc.Info.Keywords = keywordsBox.Text;
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("Metadata", $"Đã lưu Metadata cho '{_filePath}' -> '{saveDlg.FileName}'");
 
             MessageBox.Show(this, $"Đã lưu Metadata vào \"{Path.GetFileName(saveDlg.FileName)}\".", "Metadata PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("Metadata", "Sửa Metadata thất bại", ex);
             MessageBox.Show(this, $"Sửa Metadata thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -572,11 +665,28 @@ public partial class MainForm
         var downItem = new ToolStripMenuItem("Chuyển trang xuống sau") { Enabled = pageNumber < _pageCount };
         downItem.Click += (_, _) => QuickMovePageFromSidebar(pageNumber, 1);
 
+        var insertBeforeItem = new ToolStripMenuItem("Chèn PDF / Ảnh vào TRƯỚC trang này...");
+        insertBeforeItem.Click += (_, _) => InsertFromFileAtPage(pageNumber, insertAfter: false);
+
+        var insertAfterItem = new ToolStripMenuItem("Chèn PDF / Ảnh vào SAU trang này...");
+        insertAfterItem.Click += (_, _) => InsertFromFileAtPage(pageNumber, insertAfter: true);
+
+        var dupItem = new ToolStripMenuItem("Nhân bản trang này...");
+        dupItem.Click += (_, _) => { SetSelectedPage(pageNumber); DuplicateCurrentPage(); };
+
+        var replaceItem = new ToolStripMenuItem("Thay thế trang này bằng PDF khác...");
+        replaceItem.Click += (_, _) => ReplacePagesFromPdf(pageNumber);
+
         var delItem = new ToolStripMenuItem("Xoá trang này (Delete)") { Enabled = _pageCount > 1 };
         delItem.Click += (_, _) => QuickDeleteSinglePage(pageNumber);
 
         menu.Items.Add(upItem);
         menu.Items.Add(downItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(insertBeforeItem);
+        menu.Items.Add(insertAfterItem);
+        menu.Items.Add(dupItem);
+        menu.Items.Add(replaceItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(delItem);
         thumb.ContextMenuStrip = menu;
@@ -683,6 +793,7 @@ public partial class MainForm
         }
 
         Clipboard.SetText(text);
+        AppLogger.Info("CopyText", $"Đã copy {text.Length} ký tự từ trang {_selectedPage} của '{_filePath}'");
         MessageBox.Show(this, $"Đã copy {text.Length} ký tự từ Trang {_selectedPage} vào Clipboard.", "Copy chữ", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -704,13 +815,26 @@ public partial class MainForm
             _rightPanel.Visible = false;
             _rightCollapsedRail.Visible = false;
 
+            _viewerHost.BackColor = ColorTranslator.FromHtml("#111318");
+            _continuousCanvas.BackColor = _viewerHost.BackColor;
+
             FormBorderStyle = FormBorderStyle.None;
             WindowState = FormWindowState.Maximized;
-            if (_document != null) FitToWidth(maxZoom: 1.5f);
+            if (_document != null) FitToPage();
+            PositionPresentationBar();
+            UpdatePresentationLabel();
+            _presentationBar.Visible = true;
+            _presentationHideTimer.Stop();
+            _presentationHideTimer.Start();
         }
         else
         {
             _isFullscreen = false;
+            _presentationHideTimer.Stop();
+            _presentationBar.Visible = false;
+            _viewerHost.BackColor = ViewerBgColor;
+            _continuousCanvas.BackColor = ViewerBgColor;
+
             FormBorderStyle = _prevBorderStyle;
             WindowState = _prevWindowState;
 
@@ -757,10 +881,12 @@ public partial class MainForm
             gfx.DrawImage(xImg, 0, 0, page.Width.Point, page.Height.Point);
 
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("ClipboardToPdf", $"Đã tạo PDF từ Clipboard -> '{saveDlg.FileName}'");
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("ClipboardToPdf", "Tạo PDF từ Clipboard thất bại", ex);
             MessageBox.Show(this, $"Tạo PDF từ Clipboard thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

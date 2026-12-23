@@ -86,6 +86,7 @@ internal static class UiTheme
 
     public static void StyleDialog(Form dlg)
     {
+        dlg.Icon ??= UiIcons.GetAppIcon();
         dlg.BackColor = Surface;
         dlg.ForeColor = TextPrimary;
         dlg.Font = new Font("Segoe UI", 9f);

@@ -6,21 +6,38 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <PlatformTarget>x64</PlatformTarget>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(Platform)' != 'x86'">x64</PlatformTarget>
+    <RuntimeIdentifier Condition="'$(Platform)' != 'x86'">win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(Platform)' == 'x86'">x86</PlatformTarget>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
+    <Platforms>AnyCPU;x64;x86</Platforms>
     <SelfContained>false</SelfContained>
+    <Configurations>Debug;Release;Commercial</Configurations>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- PdfiumViewer là package .NET Framework cũ nhưng dùng được trên net8.0-windows (chỉ là API WinForms/GDI+). -->
     <NoWarn>NU1701</NoWarn>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Commercial'">
+    <Optimize>true</Optimize>
+    <DefineConstants>$(DefineConstants);COMMERCIAL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" />
+    <InternalsVisibleTo Include="PdfLiteTool.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Guna.UI2.WinForms" Version="2.0.5.1" />
     <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
     <PackageReference Include="PdfiumViewer" Version="2.13.0" />
-    <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" />
-    <PackageReference Include="PDFsharp" Version="6.5.1" />
+    <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" Condition="'$(Platform)' != 'x86'" />
+    <PackageReference Include="PdfiumViewer.Native.x86.v8-xfa" Version="2018.4.8.256" Condition="'$(Platform)' == 'x86'" />
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
     <PackageReference Include="Tesseract" Version="5.2.0" />
+    <PackageReference Include="ZXing.Net" Version="*" />
   </ItemGroup>
 
   <!--
@@ -28,9 +45,15 @@
     props của nó để copy pdfium.dll ra output. Khai báo thủ công: PdfiumViewer tìm
     native dll tại "<thư mục exe>\x64\pdfium.dll" khi chạy tiến trình 64-bit.
   -->
-  <ItemGroup>
+  <ItemGroup Condition="'$(Platform)' != 'x86'">
     <Content Include="$(NuGetPackageRoot)pdfiumviewer.native.x86_64.v8-xfa\2018.4.8.256\Build\x64\pdfium.dll">
       <Link>x64\pdfium.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup Condition="'$(Platform)' == 'x86'">
+    <Content Include="$(NuGetPackageRoot)pdfiumviewer.native.x86.v8-xfa\2018.4.8.256\Build\x86\pdfium.dll">
+      <Link>x86\pdfium.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

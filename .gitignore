@@ -1,7 +1,13 @@
 ## .NET build output
 bin/
 obj/
+publish/
+dist/
 *.user
+
+## Secrets / Keys
+*.key
+*private*key*.xml
 
 ## IDE
 .vs/

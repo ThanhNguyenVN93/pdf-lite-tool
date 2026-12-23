@@ -1,0 +1,245 @@
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using PdfSharp.Fonts;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
+using Xunit;
+
+namespace PdfLiteTool.Tests;
+
+public sealed class PdfSharpFixture
+{
+    static PdfSharpFixture()
+    {
+        if (GlobalFontSettings.FontResolver == null)
+        {
+            GlobalFontSettings.FontResolver = new WindowsFontResolver();
+        }
+    }
+
+    public static string CreateSamplePdf(string path, string title = "Sample", int pages = 1)
+    {
+        using var doc = new PdfDocument();
+        doc.Info.Title = title;
+        doc.Info.Author = "TestAuthor";
+        for (int i = 0; i < pages; i++)
+        {
+            doc.AddPage();
+        }
+        doc.Save(path);
+        return path;
+    }
+}
+
+public class CoreToolsTests : IClassFixture<PdfSharpFixture>
+{
+    private static string MakeTempDir()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"PdfLiteToolTests_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    [Fact]
+    public void XlsxWriter_And_LoadTabularData_RoundTrip()
+    {
+        string dir = MakeTempDir();
+        try
+        {
+            string xlsx = Path.Combine(dir, "staff.xlsx");
+            var rows = new List<List<string>>
+            {
+                new() { "MaNV", "HoTen", "PhongBan" },
+                new() { "NV01", "Nguyễn Văn A", "Kỹ thuật" },
+                new() { "NV02", "Trần Thị B", "Kế toán" }
+            };
+            XlsxWriter.Save(xlsx, new[] { new XlsxWriter.SheetData("NhanSu", rows) });
+
+            var (headers, loaded) = MainForm.LoadTabularData(xlsx);
+            Assert.Equal(new[] { "MaNV", "HoTen", "PhongBan" }, headers);
+            Assert.Equal(2, loaded.Count);
+            Assert.Equal("Nguyễn Văn A", loaded[0]["HoTen"]);
+            Assert.Equal("Kế toán", loaded[1]["PhongBan"]);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void LoadTabularData_Csv_SemicolonAndQuotes()
+    {
+        string dir = MakeTempDir();
+        try
+        {
+            string csv = Path.Combine(dir, "data.csv");
+            File.WriteAllText(csv, "HoTen;GhiChu\n\"Lê Văn C\";\"Hợp đồng; 2026\"\n", Encoding.UTF8);
+
+            var (headers, rows) = MainForm.LoadTabularData(csv);
+            Assert.Equal(new[] { "HoTen", "GhiChu" }, headers);
+            Assert.Single(rows);
+            Assert.Equal("Lê Văn C", rows[0]["HoTen"]);
+            Assert.Equal("Hợp đồng; 2026", rows[0]["GhiChu"]);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void CliRunner_Merge_Watermark_Sanitize_WorkEndToEnd()
+    {
+        string dir = MakeTempDir();
+        try
+        {
+            string p1 = PdfSharpFixture.CreateSamplePdf(Path.Combine(dir, "a.pdf"), "DocA", 1);
+            string p2 = PdfSharpFixture.CreateSamplePdf(Path.Combine(dir, "b.pdf"), "DocB", 2);
+            string merged = Path.Combine(dir, "merged.pdf");
+            string watermarked = Path.Combine(dir, "wm.pdf");
+            string sanitized = Path.Combine(dir, "clean.pdf");
+
+            Assert.Equal(0, CliRunner.Run(new[] { "--merge", "-o", merged, p1, p2 }));
+            using (var mDoc = PdfReader.Open(merged, PdfDocumentOpenMode.Import))
+            {
+                Assert.Equal(3, mDoc.PageCount);
+            }
+
+            Assert.Equal(0, CliRunner.Run(new[] { "--watermark", merged, "-o", watermarked, "--text", "BẢN SAO" }));
+            Assert.True(File.Exists(watermarked));
+
+            Assert.Equal(0, CliRunner.Run(new[] { "--sanitize", watermarked, "-o", sanitized }));
+            using (var sDoc = PdfReader.Open(sanitized, PdfDocumentOpenMode.Import))
+            {
+                Assert.True(string.IsNullOrEmpty(sDoc.Info.Author));
+                Assert.True(string.IsNullOrEmpty(sDoc.Info.Title));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void DigitalSignature_SignAndVerify_DetectsTampering()
+    {
+        string dir = MakeTempDir();
+        try
+        {
+            string pfx = Path.Combine(dir, "test.pfx");
+            string srcPdf = PdfSharpFixture.CreateSamplePdf(Path.Combine(dir, "doc.pdf"), "Contract", 1);
+            string signedPdf = Path.Combine(dir, "signed.pdf");
+
+            MainForm.CreateSelfSignedPfx("Tester", "pass123", pfx);
+            using var cert = new X509Certificate2(pfx, "pass123", X509KeyStorageFlags.Exportable);
+
+            MainForm.SignPdfWithCertificate(srcPdf, signedPdf, cert, "Xác nhận", "Hà Nội", 1, 0);
+
+            var sigs = MainForm.InspectPdfDigitalSignatures(signedPdf);
+            Assert.Single(sigs);
+            Assert.Equal("Tester", sigs[0].SignerName);
+            Assert.Contains("Toàn vẹn", sigs[0].Status);
+
+            // Giả lập tệp bị chèn thêm 1 byte ở cuối sau khi ký
+            byte[] tamperedBytes = File.ReadAllBytes(signedPdf).Concat(new byte[] { (byte)' ' }).ToArray();
+            string tamperedPdf = Path.Combine(dir, "tampered.pdf");
+            File.WriteAllBytes(tamperedPdf, tamperedBytes);
+
+            var tamperedSigs = MainForm.InspectPdfDigitalSignatures(tamperedPdf);
+            Assert.Single(tamperedSigs);
+            Assert.Contains("thay đổi", tamperedSigs[0].Status);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void EmbeddedAttachments_Embed_Extract_And_Remove()
+    {
+        string dir = MakeTempDir();
+        try
+        {
+            string pdf = PdfSharpFixture.CreateSamplePdf(Path.Combine(dir, "base.pdf"));
+            string attachFile = Path.Combine(dir, "invoice.xml");
+            File.WriteAllText(attachFile, "<HDon><SHDon>000123</SHDon></HDon>", Encoding.UTF8);
+
+            string outPdf = Path.Combine(dir, "with_att.pdf");
+            using (var doc = PdfReader.Open(pdf, PdfDocumentOpenMode.Modify))
+            {
+                MainForm.EmbedFileIntoPdf(doc, attachFile, "Hóa đơn gốc");
+                doc.Save(outPdf);
+            }
+
+            var extracted = new List<MainForm.PdfAttachmentItem>();
+            using (var doc = PdfReader.Open(outPdf, PdfDocumentOpenMode.Import))
+            {
+                MainForm.ExtractEmbeddedFilesFromPdf(doc, extracted);
+            }
+
+            Assert.Single(extracted);
+            Assert.Equal("invoice.xml", extracted[0].Name);
+            Assert.Contains("000123", Encoding.UTF8.GetString(extracted[0].Data));
+
+            string removedPdf = Path.Combine(dir, "removed.pdf");
+            using (var doc = PdfReader.Open(outPdf, PdfDocumentOpenMode.Modify))
+            {
+                MainForm.RemoveEmbeddedFileByName(doc, "invoice.xml");
+                doc.Save(removedPdf);
+            }
+
+            var afterRemove = new List<MainForm.PdfAttachmentItem>();
+            using (var doc = PdfReader.Open(removedPdf, PdfDocumentOpenMode.Import))
+            {
+                MainForm.ExtractEmbeddedFilesFromPdf(doc, afterRemove);
+            }
+            Assert.Empty(afterRemove);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void ComputeLineDiff_DetectsEqualDeleteAndInsert()
+    {
+        var oldLines = new List<(int, string)>
+        {
+            (1, "Điều 1: Phạm vi"),
+            (1, "Giá trị: 100 triệu"),
+            (1, "Điều 2: Hiệu lực")
+        };
+        var newLines = new List<(int, string)>
+        {
+            (1, "Điều 1: Phạm vi"),
+            (1, "Giá trị: 150 triệu"),
+            (1, "Điều 2: Hiệu lực"),
+            (1, "Điều 3: Bảo mật")
+        };
+
+        var diff = MainForm.ComputeLineDiff(oldLines, newLines);
+        Assert.Contains(diff, d => d.Op == MainForm.DiffOp.Delete && d.Text == "Giá trị: 100 triệu");
+        Assert.Contains(diff, d => d.Op == MainForm.DiffOp.Insert && d.Text == "Giá trị: 150 triệu");
+        Assert.Contains(diff, d => d.Op == MainForm.DiffOp.Insert && d.Text == "Điều 3: Bảo mật");
+        Assert.Equal(2, diff.Count(d => d.Op == MainForm.DiffOp.Equal));
+    }
+
+    [Fact]
+    public void LicenseManager_GenerateAndVerify_DetectsTampering()
+    {
+        string key = LicenseManager.GenerateLicenseKey("Công ty ABC", validDays: 365);
+        Assert.StartsWith("PDFLITE-PRO-", key);
+        Assert.True(LicenseManager.VerifyKeyString(key, out string customer, out string err));
+        Assert.Equal("Công ty ABC", customer);
+        Assert.True(string.IsNullOrEmpty(err));
+
+        // Giả mạo 1 ký tự trong key
+        char last = key[^1] == 'A' ? 'B' : 'A';
+        string tampered = key[..^1] + last;
+        Assert.False(LicenseManager.VerifyKeyString(tampered, out _, out _));
+    }
+}

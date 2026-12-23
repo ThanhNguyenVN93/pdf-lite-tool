@@ -52,6 +52,74 @@ internal static class UiIcons
         BlankPage,
         NormalizeA4,
         WindowsShell,
+        FitPage,
+        ViewSingle,
+        ViewTwoPage,
+        ViewContinuous,
+        NavBack,
+        NavForward,
+        Pin,
+        HandPan,
+        AutoScroll,
+        SplitView,
+        CursorSelect,
+        Typewriter,
+        Pen,
+        Shapes,
+        StickyNote,
+        Undo,
+        Redo,
+        FormFill,
+        Flatten,
+        Snapshot,
+        ImageStamp,
+        Counter,
+        Measure,
+        JsonFile,
+        CheckMark,
+        Eraser,
+        Scan,
+        CleanScan,
+        TableExcel,
+        QrCode,
+        SmartRename,
+        Translate,
+        Home,
+        ShieldCheck,
+        FolderWatch,
+        Booklet,
+        WorkflowMacro,
+        CommandPalette,
+    }
+
+    private static Icon? _cachedAppIcon;
+
+    public static Icon? GetAppIcon()
+    {
+        if (_cachedAppIcon != null) return _cachedAppIcon;
+        try
+        {
+            var asm = typeof(UiIcons).Assembly;
+            string? resName = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith("app.ico", StringComparison.OrdinalIgnoreCase));
+            if (resName != null)
+            {
+                using var s = asm.GetManifestResourceStream(resName);
+                if (s != null)
+                {
+                    _cachedAppIcon = new Icon(s);
+                    return _cachedAppIcon;
+                }
+            }
+            string diskPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+            if (File.Exists(diskPath))
+            {
+                _cachedAppIcon = new Icon(diskPath);
+                return _cachedAppIcon;
+            }
+            _cachedAppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        }
+        catch { }
+        return _cachedAppIcon;
     }
 
     public static Bitmap Create(IconKind kind, Color color, int size = 16)
@@ -394,6 +462,313 @@ internal static class UiIcons
                 g.DrawRectangle(pen, 9f * s, 2.5f * s, 4.5f * s, 4.5f * s);
                 g.DrawRectangle(pen, 2.5f * s, 9f * s, 4.5f * s, 4.5f * s);
                 g.DrawRectangle(pen, 9f * s, 9f * s, 4.5f * s, 4.5f * s);
+                break;
+
+            case IconKind.FitPage:
+                g.DrawPath(pen, RoundedRect(2.5f * s, 2f * s, 11f * s, 12f * s, 1.4f * s));
+                g.DrawLine(pen, 5f * s, 5f * s, 11f * s, 11f * s);
+                g.DrawLine(pen, 5f * s, 5f * s, 7.5f * s, 5f * s);
+                g.DrawLine(pen, 5f * s, 5f * s, 5f * s, 7.5f * s);
+                g.DrawLine(pen, 11f * s, 11f * s, 8.5f * s, 11f * s);
+                g.DrawLine(pen, 11f * s, 11f * s, 11f * s, 8.5f * s);
+                break;
+
+            case IconKind.ViewSingle:
+                g.DrawPath(pen, RoundedRect(3.5f * s, 2f * s, 9f * s, 12f * s, 1.4f * s));
+                break;
+
+            case IconKind.ViewTwoPage:
+                g.DrawPath(pen, RoundedRect(1.5f * s, 2.5f * s, 5.8f * s, 11f * s, 1.1f * s));
+                g.DrawPath(pen, RoundedRect(8.7f * s, 2.5f * s, 5.8f * s, 11f * s, 1.1f * s));
+                break;
+
+            case IconKind.ViewContinuous:
+                g.DrawPath(pen, RoundedRect(3.5f * s, 1.5f * s, 9f * s, 5.5f * s, 1.1f * s));
+                g.DrawPath(pen, RoundedRect(3.5f * s, 9f * s, 9f * s, 5.5f * s, 1.1f * s));
+                break;
+
+            case IconKind.NavBack:
+                g.DrawLine(pen, 12.5f * s, 8f * s, 3.5f * s, 8f * s);
+                g.DrawLines(pen, new[] { new PointF(7.5f * s, 4f * s), new PointF(3.5f * s, 8f * s), new PointF(7.5f * s, 12f * s) });
+                break;
+
+            case IconKind.NavForward:
+                g.DrawLine(pen, 3.5f * s, 8f * s, 12.5f * s, 8f * s);
+                g.DrawLines(pen, new[] { new PointF(8.5f * s, 4f * s), new PointF(12.5f * s, 8f * s), new PointF(8.5f * s, 12f * s) });
+                break;
+
+            case IconKind.Pin:
+                g.DrawEllipse(pen, 4.5f * s, 2f * s, 7f * s, 6f * s);
+                g.DrawLine(pen, 8f * s, 8f * s, 8f * s, 14f * s);
+                break;
+
+            case IconKind.HandPan:
+                g.DrawPath(pen, RoundedRect(4f * s, 6f * s, 8f * s, 7.5f * s, 2.2f * s));
+                g.DrawLine(pen, 5.5f * s, 6f * s, 5.5f * s, 3.2f * s);
+                g.DrawLine(pen, 8f * s, 6f * s, 8f * s, 2.2f * s);
+                g.DrawLine(pen, 10.5f * s, 6f * s, 10.5f * s, 3.2f * s);
+                break;
+
+            case IconKind.AutoScroll:
+                g.DrawLine(pen, 8f * s, 2.5f * s, 8f * s, 13.5f * s);
+                g.DrawLines(pen, new[] { new PointF(4.5f * s, 9.5f * s), new PointF(8f * s, 13.5f * s), new PointF(11.5f * s, 9.5f * s) });
+                g.DrawLine(pen, 4f * s, 2.5f * s, 12f * s, 2.5f * s);
+                break;
+
+            case IconKind.SplitView:
+                g.DrawPath(pen, RoundedRect(2f * s, 2.5f * s, 12f * s, 11f * s, 1.4f * s));
+                g.DrawLine(pen, 2f * s, 8f * s, 14f * s, 8f * s);
+                break;
+
+            case IconKind.CursorSelect:
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(3.5f * s, 2f * s),
+                    new PointF(3.5f * s, 12.5f * s),
+                    new PointF(6.5f * s, 9.8f * s),
+                    new PointF(9f * s, 14f * s),
+                    new PointF(10.8f * s, 13f * s),
+                    new PointF(8.3f * s, 8.8f * s),
+                    new PointF(12f * s, 8.8f * s),
+                });
+                break;
+
+            case IconKind.Typewriter:
+                g.DrawLine(pen, 3f * s, 3.5f * s, 13f * s, 3.5f * s);
+                g.DrawLine(pen, 8f * s, 3.5f * s, 8f * s, 13f * s);
+                g.DrawLine(pen, 5.5f * s, 13f * s, 10.5f * s, 13f * s);
+                break;
+
+            case IconKind.Pen:
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(2.5f * s, 13.5f * s),
+                    new PointF(5.5f * s, 12.5f * s),
+                    new PointF(13f * s, 5f * s),
+                    new PointF(11f * s, 3f * s),
+                    new PointF(3.5f * s, 10.5f * s),
+                    new PointF(2.5f * s, 13.5f * s),
+                });
+                break;
+
+            case IconKind.Shapes:
+                g.DrawRectangle(pen, 2f * s, 2.5f * s, 7f * s, 7f * s);
+                g.DrawEllipse(pen, 6.5f * s, 6.5f * s, 7.5f * s, 7.5f * s);
+                break;
+
+            case IconKind.StickyNote:
+                g.DrawPath(pen, RoundedRect(2.5f * s, 2.5f * s, 11f * s, 11f * s, 1.5f * s));
+                g.DrawLine(pen, 5f * s, 6f * s, 11f * s, 6f * s);
+                g.DrawLine(pen, 5f * s, 9f * s, 9.5f * s, 9f * s);
+                break;
+
+            case IconKind.Undo:
+                g.DrawLines(pen, new[] { new PointF(6f * s, 4f * s), new PointF(2.5f * s, 7f * s), new PointF(6f * s, 10f * s) });
+                g.DrawArc(pen, 3f * s, 7f * s, 10f * s, 6.5f * s, 210, 160);
+                break;
+
+            case IconKind.Redo:
+                g.DrawLines(pen, new[] { new PointF(10f * s, 4f * s), new PointF(13.5f * s, 7f * s), new PointF(10f * s, 10f * s) });
+                g.DrawArc(pen, 3f * s, 7f * s, 10f * s, 6.5f * s, 170, -160);
+                break;
+
+            case IconKind.FormFill:
+                g.DrawPath(pen, RoundedRect(2f * s, 3f * s, 12f * s, 10f * s, 1.5f * s));
+                g.DrawLine(pen, 4.5f * s, 6.5f * s, 11.5f * s, 6.5f * s);
+                g.DrawRectangle(pen, 4.5f * s, 9f * s, 2.5f * s, 2.5f * s);
+                g.DrawLine(pen, 8.5f * s, 10.2f * s, 11.5f * s, 10.2f * s);
+                break;
+
+            case IconKind.Flatten:
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(8f * s, 2.5f * s),
+                    new PointF(14f * s, 5.5f * s),
+                    new PointF(8f * s, 8.5f * s),
+                    new PointF(2f * s, 5.5f * s),
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(2f * s, 8.5f * s),
+                    new PointF(8f * s, 11.5f * s),
+                    new PointF(14f * s, 8.5f * s),
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(2f * s, 11f * s),
+                    new PointF(8f * s, 14f * s),
+                    new PointF(14f * s, 11f * s),
+                });
+                break;
+
+            case IconKind.Snapshot:
+                g.DrawPath(pen, RoundedRect(2f * s, 3.5f * s, 12f * s, 9.5f * s, 1.5f * s));
+                g.DrawEllipse(pen, 5.5f * s, 5.8f * s, 5f * s, 5f * s);
+                g.DrawLine(pen, 5.5f * s, 3.5f * s, 6.5f * s, 2f * s);
+                g.DrawLine(pen, 9.5f * s, 2f * s, 10.5f * s, 3.5f * s);
+                break;
+
+            case IconKind.ImageStamp:
+                g.DrawEllipse(pen, 3f * s, 2f * s, 10f * s, 8.5f * s);
+                g.DrawLine(pen, 2f * s, 13f * s, 14f * s, 13f * s);
+                g.DrawLine(pen, 5f * s, 10.5f * s, 5f * s, 13f * s);
+                g.DrawLine(pen, 11f * s, 10.5f * s, 11f * s, 13f * s);
+                break;
+
+            case IconKind.Counter:
+                g.DrawEllipse(pen, 2f * s, 2f * s, 12f * s, 12f * s);
+                g.DrawLine(pen, 8f * s, 4.8f * s, 8f * s, 11.2f * s);
+                g.DrawLine(pen, 6.5f * s, 6.2f * s, 8f * s, 4.8f * s);
+                g.DrawLine(pen, 6.2f * s, 11.2f * s, 9.8f * s, 11.2f * s);
+                break;
+
+            case IconKind.Measure:
+                g.DrawPath(pen, RoundedRect(1.5f * s, 5f * s, 13f * s, 6f * s, 1.2f * s));
+                g.DrawLine(pen, 4.5f * s, 5f * s, 4.5f * s, 8f * s);
+                g.DrawLine(pen, 8f * s, 5f * s, 8f * s, 9f * s);
+                g.DrawLine(pen, 11.5f * s, 5f * s, 11.5f * s, 8f * s);
+                break;
+
+            case IconKind.JsonFile:
+                g.DrawPath(pen, RoundedRect(3f * s, 1.5f * s, 10f * s, 13f * s, 1.5f * s));
+                g.DrawLine(pen, 5.5f * s, 6f * s, 10.5f * s, 6f * s);
+                g.DrawLine(pen, 5.5f * s, 9f * s, 10.5f * s, 9f * s);
+                g.DrawLine(pen, 5.5f * s, 11.8f * s, 8.5f * s, 11.8f * s);
+                break;
+
+            case IconKind.CheckMark:
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(2.5f * s, 8.5f * s),
+                    new PointF(6.5f * s, 12.5f * s),
+                    new PointF(13.5f * s, 4f * s),
+                });
+                break;
+
+            case IconKind.Eraser:
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(7f * s, 2.5f * s),
+                    new PointF(13.5f * s, 8.5f * s),
+                    new PointF(8f * s, 13.5f * s),
+                    new PointF(2.5f * s, 8f * s),
+                });
+                g.DrawLine(pen, 5f * s, 13.5f * s, 13.5f * s, 13.5f * s);
+                break;
+
+            case IconKind.Scan:
+                g.DrawPath(pen, RoundedRect(2f * s, 3.5f * s, 12f * s, 9f * s, 1.5f * s));
+                g.DrawLine(pen, 2f * s, 8f * s, 14f * s, 8f * s);
+                g.DrawLine(pen, 4.5f * s, 5.5f * s, 11.5f * s, 5.5f * s);
+                g.DrawLine(pen, 4.5f * s, 10.5f * s, 11.5f * s, 10.5f * s);
+                break;
+
+            case IconKind.CleanScan:
+                g.DrawPath(pen, RoundedRect(2.5f * s, 2f * s, 9.5f * s, 12f * s, 1.4f * s));
+                g.DrawLine(pen, 4.5f * s, 5.5f * s, 9.5f * s, 5.5f * s);
+                g.DrawLine(pen, 4.5f * s, 8.5f * s, 8.5f * s, 8.5f * s);
+                g.DrawLine(pen, 12.5f * s, 2.5f * s, 12.5f * s, 6.5f * s);
+                g.DrawLine(pen, 10.5f * s, 4.5f * s, 14.5f * s, 4.5f * s);
+                break;
+
+            case IconKind.TableExcel:
+                g.DrawPath(pen, RoundedRect(2f * s, 2.5f * s, 12f * s, 11f * s, 1.4f * s));
+                g.DrawLine(pen, 2f * s, 6f * s, 14f * s, 6f * s);
+                g.DrawLine(pen, 2f * s, 9.8f * s, 14f * s, 9.8f * s);
+                g.DrawLine(pen, 6f * s, 2.5f * s, 6f * s, 13.5f * s);
+                g.DrawLine(pen, 10f * s, 2.5f * s, 10f * s, 13.5f * s);
+                break;
+
+            case IconKind.QrCode:
+                g.DrawRectangle(pen, 2.2f * s, 2.2f * s, 4.5f * s, 4.5f * s);
+                g.DrawRectangle(pen, 9.3f * s, 2.2f * s, 4.5f * s, 4.5f * s);
+                g.DrawRectangle(pen, 2.2f * s, 9.3f * s, 4.5f * s, 4.5f * s);
+                g.FillRectangle(brush, 3.7f * s, 3.7f * s, 1.6f * s, 1.6f * s);
+                g.FillRectangle(brush, 10.8f * s, 3.7f * s, 1.6f * s, 1.6f * s);
+                g.FillRectangle(brush, 3.7f * s, 10.8f * s, 1.6f * s, 1.6f * s);
+                g.DrawLine(pen, 9.5f * s, 9.5f * s, 11.5f * s, 9.5f * s);
+                g.DrawLine(pen, 11.5f * s, 9.5f * s, 11.5f * s, 13.5f * s);
+                g.DrawLine(pen, 9.5f * s, 13.5f * s, 13.8f * s, 13.5f * s);
+                break;
+
+            case IconKind.SmartRename:
+                g.DrawPath(pen, RoundedRect(2f * s, 3.5f * s, 12f * s, 9f * s, 1.5f * s));
+                g.DrawLine(pen, 4.5f * s, 8f * s, 9.5f * s, 8f * s);
+                g.DrawLine(pen, 11.5f * s, 5.2f * s, 11.5f * s, 10.8f * s);
+                break;
+
+            case IconKind.Translate:
+                g.DrawPath(pen, RoundedRect(1.8f * s, 2.2f * s, 7.5f * s, 6.5f * s, 1.2f * s));
+                g.DrawPath(pen, RoundedRect(6.7f * s, 7.3f * s, 7.5f * s, 6.5f * s, 1.2f * s));
+                g.DrawLine(pen, 3.5f * s, 5.4f * s, 7.5f * s, 5.4f * s);
+                g.DrawLine(pen, 8.5f * s, 10.5f * s, 12.5f * s, 10.5f * s);
+                break;
+
+            case IconKind.Home:
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(2f * s, 7.8f * s),
+                    new PointF(8f * s, 2.2f * s),
+                    new PointF(14f * s, 7.8f * s),
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(3.6f * s, 6.8f * s),
+                    new PointF(3.6f * s, 13.6f * s),
+                    new PointF(12.4f * s, 13.6f * s),
+                    new PointF(12.4f * s, 6.8f * s),
+                });
+                break;
+
+            case IconKind.ShieldCheck:
+                g.DrawPolygon(pen, new[]
+                {
+                    new PointF(8f * s, 1.8f * s),
+                    new PointF(13.2f * s, 3.8f * s),
+                    new PointF(12.6f * s, 9.2f * s),
+                    new PointF(8f * s, 13.8f * s),
+                    new PointF(3.4f * s, 9.2f * s),
+                    new PointF(2.8f * s, 3.8f * s),
+                });
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(5.5f * s, 7.8f * s),
+                    new PointF(7.3f * s, 9.7f * s),
+                    new PointF(10.8f * s, 5.8f * s),
+                });
+                break;
+
+            case IconKind.FolderWatch:
+                g.DrawPath(pen, RoundedRect(1.8f * s, 3.5f * s, 12.4f * s, 9.5f * s, 1.3f * s));
+                g.DrawEllipse(pen, 5.4f * s, 6.2f * s, 5.2f * s, 4.2f * s);
+                g.FillEllipse(brush, 7.3f * s, 7.6f * s, 1.5f * s, 1.5f * s);
+                break;
+
+            case IconKind.Booklet:
+                g.DrawPath(pen, RoundedRect(2f * s, 2.5f * s, 12f * s, 11f * s, 1.2f * s));
+                g.DrawLine(pen, 8f * s, 2.5f * s, 8f * s, 13.5f * s);
+                g.DrawLine(pen, 3.8f * s, 5.5f * s, 6.4f * s, 5.5f * s);
+                g.DrawLine(pen, 9.6f * s, 5.5f * s, 12.2f * s, 5.5f * s);
+                g.DrawLine(pen, 3.8f * s, 8.5f * s, 6.4f * s, 8.5f * s);
+                g.DrawLine(pen, 9.6f * s, 8.5f * s, 12.2f * s, 8.5f * s);
+                break;
+
+            case IconKind.WorkflowMacro:
+                g.DrawEllipse(pen, 2.4f * s, 2.4f * s, 4.4f * s, 4.4f * s);
+                g.DrawEllipse(pen, 9.2f * s, 9.2f * s, 4.4f * s, 4.4f * s);
+                g.DrawLine(pen, 6.8f * s, 4.6f * s, 11.4f * s, 4.6f * s);
+                g.DrawLine(pen, 11.4f * s, 4.6f * s, 11.4f * s, 9.2f * s);
+                break;
+
+            case IconKind.CommandPalette:
+                g.DrawPath(pen, RoundedRect(1.8f * s, 2.6f * s, 12.4f * s, 10.8f * s, 1.5f * s));
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(4.4f * s, 5.8f * s),
+                    new PointF(6.8f * s, 8f * s),
+                    new PointF(4.4f * s, 10.2f * s),
+                });
+                g.DrawLine(pen, 8.2f * s, 10.2f * s, 11.6f * s, 10.2f * s);
                 break;
         }
 

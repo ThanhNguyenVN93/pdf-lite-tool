@@ -138,11 +138,13 @@ public partial class MainForm
             }
 
             doc.Save(saveDlg.FileName);
+            AppLogger.Info("Stamp", $"Đã đóng dấu '{stampText}' vào '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã đóng dấu \"{stampText}\" và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Đóng dấu", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("Stamp", "Đóng dấu thất bại", ex);
             MessageBox.Show(this, $"Đóng dấu thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -213,12 +215,9 @@ public partial class MainForm
                 int w = Math.Max(1, (int)Math.Round(sizePts.Width / 72f * dpi));
                 int h = Math.Max(1, (int)Math.Round(sizePts.Height / 72f * dpi));
                 using var rendered = _document.Render(i, w, h, dpi, dpi, PdfRotation.Rotate0, PdfRenderFlags.Annotations);
-                using (var g = Graphics.FromImage(rendered))
+                foreach (var norm in rects)
                 {
-                    foreach (var norm in rects)
-                    {
-                        g.FillRectangle(Brushes.Black, norm.X * w, norm.Y * h, norm.Width * w, norm.Height * h);
-                    }
+                    AnnotationImageHelper.ApplyRedactEffect(rendered, norm, _redactStyle);
                 }
 
                 using var ms = new MemoryStream();
@@ -234,52 +233,19 @@ public partial class MainForm
             }
 
             output.Save(saveDlg.FileName);
+            AppLogger.Info("Redact", $"Đã che {_pendingRedactions.Count} vùng từ '{_filePath}' -> '{saveDlg.FileName}'");
             _pendingRedactions.Clear();
             MessageBox.Show(this, $"Đã che thông tin vĩnh viễn và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Che thông tin", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("Redact", "Lưu Redaction thất bại", ex);
             MessageBox.Show(this, $"Lưu Redaction thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
-    // ---------------------------------------------------------------
-    // Nhóm 3.1: Xuất toàn bộ văn bản PDF ra .txt
-    // ---------------------------------------------------------------
-    private void ExportPdfToTxt()
-    {
-        if (_document == null || _filePath == null || _pageCount == 0)
-        {
-            MessageBox.Show(this, "Hãy mở một tệp PDF trước khi xuất văn bản.", "PDF → TXT", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        using var saveDlg = new SaveFileDialog
-        {
-            Filter = "Tệp văn bản (*.txt)|*.txt",
-            Title = "Xuất toàn bộ văn bản PDF ra .txt",
-            FileName = $"{Path.GetFileNameWithoutExtension(_filePath)}.txt",
-        };
-        if (saveDlg.ShowDialog(this) != DialogResult.OK) return;
-
-        try
-        {
-            var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < _pageCount; i++)
-            {
-                sb.AppendLine($"=== Trang {i + 1} ===");
-                sb.AppendLine(_document.GetPdfText(i)?.Trim() ?? "");
-                sb.AppendLine();
-            }
-            File.WriteAllText(saveDlg.FileName, sb.ToString(), System.Text.Encoding.UTF8);
-            MessageBox.Show(this, $"Đã xuất văn bản {_pageCount} trang ra \"{Path.GetFileName(saveDlg.FileName)}\".", "PDF → TXT", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Xuất TXT thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
+    // (Đã chuyển ExportPdfToTxt sang MainForm.Conversions.cs)
 
     // ---------------------------------------------------------------
     // Nhóm 3.2: Tách PDF theo từng nhóm N trang
@@ -319,10 +285,12 @@ public partial class MainForm
                 part++;
             }
 
+            AppLogger.Info("SplitGroup", $"Đã tách {part - 1} tệp (chunkSize={chunkSize}) từ '{_filePath}' -> '{folderDlg.SelectedPath}'");
             MessageBox.Show(this, $"Đã tách thành {part - 1} tệp PDF trong:\n{folderDlg.SelectedPath}", "Tách nhóm", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("SplitGroup", "Tách nhóm thất bại", ex);
             MessageBox.Show(this, $"Tách nhóm thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -363,11 +331,13 @@ public partial class MainForm
             }
 
             outDoc.Save(saveDlg.FileName);
+            AppLogger.Info("BlankPage", $"Đã chèn trang trắng sau trang {_selectedPage} -> '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã chèn 1 trang trắng sau Trang {_selectedPage} và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Trang trắng", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("BlankPage", "Chèn trang trắng thất bại", ex);
             MessageBox.Show(this, $"Chèn trang trắng thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -419,11 +389,13 @@ public partial class MainForm
             }
 
             outDoc.Save(saveDlg.FileName);
+            AppLogger.Info("NormalizeA4", $"Đã chuẩn hoá {_pageCount} trang về A4 -> '{saveDlg.FileName}'");
             MessageBox.Show(this, $"Đã chuẩn hoá {_pageCount} trang về khổ A4 và lưu thành \"{Path.GetFileName(saveDlg.FileName)}\".", "Chuẩn hoá A4", MessageBoxButtons.OK, MessageBoxIcon.Information);
             LoadDocument(saveDlg.FileName);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("NormalizeA4", "Chuẩn hoá A4 thất bại", ex);
             MessageBox.Show(this, $"Chuẩn hoá A4 thất bại:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -433,36 +405,63 @@ public partial class MainForm
     // ---------------------------------------------------------------
     private void ToggleWindowsContextMenu()
     {
-        const string keyPath = @"Software\Classes\SystemFileAssociations\.pdf\shell\PdfLiteTool";
+        string[] extensions = { ".pdf", ".docx", ".doc", ".rtf", ".xlsx", ".xls", ".pptx", ".ppt", ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".txt", ".md", ".log", ".csv" };
+        static string GetKeyPath(string ext) => $@"Software\Classes\SystemFileAssociations\{ext}\shell\PdfLiteTool";
+
         try
         {
-            using var existing = Registry.CurrentUser.OpenSubKey(keyPath);
-            if (existing != null)
+            bool anyExists = false;
+            foreach (var ext in extensions)
+            {
+                using var existing = Registry.CurrentUser.OpenSubKey(GetKeyPath(ext));
+                if (existing != null)
+                {
+                    anyExists = true;
+                    break;
+                }
+            }
+
+            if (anyExists)
             {
                 var res = MessageBox.Show(
                     this,
-                    "\"Mở bằng PDF-lite Tool\" đã có trong menu chuột phải của Windows.\nBạn có muốn GỠ bỏ khỏi menu chuột phải không?",
+                    "\"Mở / Chuyển đổi bằng PDF-lite Tool\" đã có trong menu chuột phải của Windows.\nBạn có muốn GỠ bỏ khỏi tất cả định dạng không?",
                     "Tích hợp Windows",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question);
                 if (res == DialogResult.Yes)
                 {
-                    Registry.CurrentUser.DeleteSubKeyTree(keyPath, false);
+                    foreach (var ext in extensions)
+                    {
+                        Registry.CurrentUser.DeleteSubKeyTree(GetKeyPath(ext), false);
+                    }
+                    AppLogger.Info("WindowsContextMenu", "Đã gỡ menu chuột phải Windows cho tất cả định dạng");
                     MessageBox.Show(this, "Đã gỡ mục khỏi menu chuột phải Windows.", "Tích hợp Windows", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 return;
             }
 
-            using var key = Registry.CurrentUser.CreateSubKey(keyPath);
-            key.SetValue("", "Mở bằng PDF-lite Tool");
-            key.SetValue("Icon", Application.ExecutablePath);
-            using var cmdKey = key.CreateSubKey("command");
-            cmdKey.SetValue("", $"\"{Application.ExecutablePath}\" \"%1\"");
+            foreach (var ext in extensions)
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(GetKeyPath(ext));
+                string label = ext == ".pdf" ? "Mở bằng PDF-lite Tool" : "Chuyển sang PDF bằng PDF-lite Tool";
+                key.SetValue("", label);
+                key.SetValue("Icon", Application.ExecutablePath);
+                using var cmdKey = key.CreateSubKey("command");
+                cmdKey.SetValue("", $"\"{Application.ExecutablePath}\" \"%1\"");
+            }
 
-            MessageBox.Show(this, "Đã thêm \"Mở bằng PDF-lite Tool\" vào menu chuột phải khi bấm vào file .pdf!", "Tích hợp Windows", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            AppLogger.Info("WindowsContextMenu", "Đã thêm menu chuột phải Windows cho PDF, Ảnh và Văn bản");
+            MessageBox.Show(
+                this,
+                "Đã thêm menu chuột phải Windows cho PDF, Ảnh (JPG/PNG/BMP/TIF/GIF) và Văn bản (TXT/MD/LOG/CSV)!",
+                "Tích hợp Windows",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
+            AppLogger.Error("WindowsContextMenu", "Cập nhật Registry menu chuột phải thất bại", ex);
             MessageBox.Show(this, $"Không thể cập nhật Registry:\n{ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
