@@ -1,5 +1,5 @@
 #define MyAppName "PDF-lite Tool (Personal Full)"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Thanh Nguyen (nguyenthanhdev.com)"
 #define MyAppURL "https://nguyenthanhdev.com"
 #define MyAppExeName "PdfLiteTool.exe"

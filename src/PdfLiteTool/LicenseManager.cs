@@ -7,7 +7,7 @@ namespace PdfLiteTool;
 internal static class LicenseManager
 {
     private const string PublicKeyXml =
-        "<RSAKeyValue><Modulus>qoVEuYySNSILAfnNdwglUFATuliPH0g0ss6pYa64J6rqUZRe3vsyiVYwQOdPlmML4T8rgFLx2aap33de0WnjgC0akXpcfJk/V45RYY+JdwUaEzi5IcmTfREfgPL2TJxOlu/xqwGUM/9vqEV23zceSKaXA5wkqcs/kiyAjqUefTDAqZL6G7/SYSZs9Q6RBq9MfTfoYhZopzWZ4fR4U2N0CoRWnRdufZWjPvmWq/kVBLuXxVEljz7xF+JbDU0of3InHkr5zDTczSVA9ahell2qIjeuuKFoRUV7qW4pZPRx+2dSGDQlEAm4EmuBlHhCyWIv8D/HN1IBecVFJCFN3FiQjQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+        "<RSAKeyValue><Modulus>ypNimuLLpY+YbNYKtYd0SKVQ5V9Vvq/IyGE1ickHCT4uPSG4vjjIvRElzJnC+kBJMbhlo6udFF89VoFFaYglBjp4j93IcXI22qs4UoAPVgEUOjAYr2vpa4Ur0skRCx25IX0pb5AsHCTRsFfqK/H6WCgiOCsPr/FsufVEkzw65kh2rvpE7Re4pheA9RbL+SQc65Q+eboYyd9KftpLp2AeKKt8Iq3TjKEZohh0cTzaLGjsLY7wps6ahFnzDkGT74//yRgrWn1dotQNWjCSwKbM/Jp+1eCdxjXOwM7852I6d/qhZIPBqxq0yrGl6/dUf9ZIQXtUYZDIR6UpcxIRjqRgqQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
 
 #if !COMMERCIAL
     private static readonly string LocalPrivateKeyPath = Path.Combine(
