@@ -1,6 +1,7 @@
 using System.Formats.Asn1;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using PdfSharp.Drawing;
@@ -87,10 +88,12 @@ public partial class MainForm
         var verifyTab = new TabPage("Kiểm tra chữ ký số");
         var verifyPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
         var sigList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true };
-        sigList.Columns.Add("Người ký (Subject)", 180);
-        sigList.Columns.Add("Trạng thái toàn vẹn", 170);
-        sigList.Columns.Add("Lý do / Địa điểm", 160);
-        sigList.Columns.Add("Ngày ký", 120);
+        sigList.Columns.Add("Người ký (Subject)", 150);
+        sigList.Columns.Add("Trạng thái toàn vẹn", 230);
+        sigList.Columns.Add("Đơn vị cấp (CA)", 140);
+        sigList.Columns.Add("Hiệu lực chứng thư", 130);
+        sigList.Columns.Add("Lý do / Địa điểm", 140);
+        sigList.Columns.Add("Ngày ký", 110);
 
         var verifyTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, FlowDirection = FlowDirection.LeftToRight };
         var refreshSigBtn = new Button { Text = "🔄 Quét lại chữ ký trong PDF", Width = 195, Height = 28 };
@@ -117,6 +120,8 @@ public partial class MainForm
             {
                 var lv = new ListViewItem(s.SignerName);
                 lv.SubItems.Add(s.Status);
+                lv.SubItems.Add(s.Issuer);
+                lv.SubItems.Add(s.ValidityRange);
                 lv.SubItems.Add($"{s.Reason} ({s.Location})");
                 lv.SubItems.Add(s.SignedAt);
                 sigList.Items.Add(lv);
@@ -195,6 +200,7 @@ public partial class MainForm
                         cornerCombo.SelectedIndex);
 
                     AppLogger.Info("DigitalSignature", $"Đã ký số '{_filePath}' -> '{sfd.FileName}' bằng '{cert.Subject}'");
+                    AuditTrail.RecordEvent("Ký số điện tử", sfd.FileName, $"Ký bởi: {cert.Subject}, nguồn: {_filePath}");
                     MessageBox.Show(dlg, $"Đã ký số thành công:\n{Path.GetFileName(sfd.FileName)}", "Ký số PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     LoadDocument(sfd.FileName);
                     LoadSignatures();
@@ -476,6 +482,8 @@ public partial class MainForm
         public string Reason { get; init; } = "";
         public string Location { get; init; } = "";
         public string SignedAt { get; init; } = "";
+        public string Issuer { get; init; } = "";
+        public string ValidityRange { get; init; } = "";
     }
 
     internal static List<PdfSigInspectInfo> InspectPdfDigitalSignatures(string pdfPath)
@@ -506,6 +514,9 @@ public partial class MainForm
                     if (!seen.Add(key)) continue;
 
                     string status = "Đã nhúng chữ ký";
+                    string issuer = "";
+                    string validityRange = "";
+
                     var brArr = v.Elements.GetArray("/ByteRange");
                     if (brArr != null && brArr.Elements.Count == 4)
                     {
@@ -513,13 +524,32 @@ public partial class MainForm
                         long l0 = brArr.Elements.GetInteger(1);
                         long p1 = brArr.Elements.GetInteger(2);
                         long l1 = brArr.Elements.GetInteger(3);
-                        if (p0 == 0 && p1 + l1 == pdfBytes.Length && l0 > 0 && p1 > l0)
+                        bool byteRangeOk = p0 == 0 && p1 + l1 == pdfBytes.Length && l0 > 0 && p1 > l0;
+
+                        if (!byteRangeOk)
                         {
-                            status = "✓ Toàn vẹn (ByteRange khớp 100%)";
+                            status = "⚠ Tệp đã thay đổi sau khi ký (ByteRange không khớp)";
+                        }
+                        else if (TryVerifySignatureCrypto(pdfBytes, p0, l0, p1, l1, out bool cryptoValid, out X509Certificate2? signerCert, out string cryptoError))
+                        {
+                            if (cryptoValid && signerCert != null)
+                            {
+                                bool expired = DateTime.Now < signerCert.NotBefore || DateTime.Now > signerCert.NotAfter;
+                                status = expired
+                                    ? "✓ Chữ ký hợp lệ, nhưng chứng thư đã hết hạn/chưa hiệu lực"
+                                    : "✓ Chữ ký hợp lệ (đã xác thực mật mã)";
+                                issuer = signerCert.GetNameInfo(X509NameType.SimpleName, true);
+                                if (string.IsNullOrWhiteSpace(issuer)) issuer = signerCert.Issuer;
+                                validityRange = $"{signerCert.NotBefore:dd/MM/yyyy} - {signerCert.NotAfter:dd/MM/yyyy}";
+                            }
+                            else
+                            {
+                                status = "✗ Chữ ký không hợp lệ (tệp đã bị sửa sau khi ký)";
+                            }
                         }
                         else
                         {
-                            status = "⚠ Tệp đã thay đổi sau khi ký";
+                            status = $"Đã nhúng chữ ký (không xác thực được mật mã: {cryptoError})";
                         }
                     }
 
@@ -530,12 +560,70 @@ public partial class MainForm
                         Reason = reason ?? "",
                         Location = loc ?? "",
                         SignedAt = m ?? "",
+                        Issuer = issuer,
+                        ValidityRange = validityRange,
                     });
                 }
             }
         }
         catch { }
         return list;
+    }
+
+    /// <summary>
+    /// Xác thực mật mã thực sự của chữ ký số PDF: giải mã CMS/PKCS#7 trong vùng /Contents
+    /// (xác định qua khoảng trống giữa 2 đoạn /ByteRange), rồi so khớp digest + chữ ký với
+    /// đúng nội dung tệp đã ký (không chỉ kiểm tra độ dài ByteRange như trước).
+    /// </summary>
+    private static bool TryVerifySignatureCrypto(byte[] pdfBytes, long p0, long l0, long p1, long l1,
+        out bool cryptoValid, out X509Certificate2? signerCert, out string error)
+    {
+        cryptoValid = false;
+        signerCert = null;
+        error = "";
+        try
+        {
+            int gapStart = (int)(p0 + l0);
+            int gapLen = (int)(p1 - gapStart);
+            if (gapLen <= 0 || gapStart + gapLen > pdfBytes.Length) { error = "vùng Contents không hợp lệ"; return false; }
+
+            string gapText = Encoding.ASCII.GetString(pdfBytes, gapStart, gapLen);
+            int lt = gapText.IndexOf('<');
+            int gt = gapText.LastIndexOf('>');
+            if (lt < 0 || gt <= lt) { error = "không tìm thấy /Contents dạng hex"; return false; }
+
+            string hex = new string(gapText.Substring(lt + 1, gt - lt - 1).Where(c => !char.IsWhiteSpace(c)).ToArray());
+            if (hex.Length % 2 != 0) hex = hex[..^1];
+            byte[] raw = Convert.FromHexString(hex);
+
+            int end = raw.Length;
+            while (end > 0 && raw[end - 1] == 0) end--;
+            byte[] cmsDer = raw[0..end];
+
+            byte[] signedContent = new byte[l0 + l1];
+            Array.Copy(pdfBytes, (int)p0, signedContent, 0, (int)l0);
+            Array.Copy(pdfBytes, (int)p1, signedContent, (int)l0, (int)l1);
+
+            var cms = new SignedCms(new ContentInfo(signedContent), detached: true);
+            cms.Decode(cmsDer);
+            try
+            {
+                cms.CheckSignature(verifySignatureOnly: true);
+                cryptoValid = true;
+            }
+            catch
+            {
+                cryptoValid = false;
+            }
+
+            signerCert = cms.SignerInfos.Count > 0 ? cms.SignerInfos[0].Certificate : (cms.Certificates.Count > 0 ? cms.Certificates[0] : null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
     }
 
     private static int IndexOfBytes(byte[] haystack, byte[] needle, int startIndex)

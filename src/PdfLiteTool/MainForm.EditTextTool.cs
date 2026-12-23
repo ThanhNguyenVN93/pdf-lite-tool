@@ -382,6 +382,7 @@ public partial class MainForm
 
             output.Save(saveDlg.FileName);
             AppLogger.Info("EditText", $"Đã sửa {totalRegions} vùng chữ trên '{_filePath}' -> '{saveDlg.FileName}'");
+            AuditTrail.RecordEvent("Sửa chữ trực tiếp (Edit Text)", saveDlg.FileName, $"{totalRegions} vùng chữ, nguồn: {_filePath}");
             MessageBox.Show(
                 this,
                 $"Đã sửa {totalRegions} vùng chữ và lưu tại:\n{saveDlg.FileName}\n\nLưu ý: các trang có sửa chữ sẽ không còn chữ chọn/copy được (do phải bọc lại bằng ảnh để che chữ cũ triệt để); các trang không sửa vẫn giữ nguyên dạng văn bản gốc.",

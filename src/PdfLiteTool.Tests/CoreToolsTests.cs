@@ -140,7 +140,8 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
             var sigs = MainForm.InspectPdfDigitalSignatures(signedPdf);
             Assert.Single(sigs);
             Assert.Equal("Tester", sigs[0].SignerName);
-            Assert.Contains("Toàn vẹn", sigs[0].Status);
+            Assert.Contains("hợp lệ", sigs[0].Status);
+            Assert.False(string.IsNullOrEmpty(sigs[0].Issuer));
 
             // Giả lập tệp bị chèn thêm 1 byte ở cuối sau khi ký
             byte[] tamperedBytes = File.ReadAllBytes(signedPdf).Concat(new byte[] { (byte)' ' }).ToArray();
@@ -150,6 +151,23 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
             var tamperedSigs = MainForm.InspectPdfDigitalSignatures(tamperedPdf);
             Assert.Single(tamperedSigs);
             Assert.Contains("thay đổi", tamperedSigs[0].Status);
+
+            // Giả lập sửa 1 ký tự trong vùng đã ký mà KHÔNG đổi độ dài tệp (ByteRange vẫn khớp cấu trúc),
+            // chỉ có xác thực mật mã thực sự (digest/chữ ký) mới phát hiện được kiểu sửa đổi này.
+            byte[] signedBytes = File.ReadAllBytes(signedPdf);
+            string asLatin1 = Encoding.Latin1.GetString(signedBytes);
+            int mIdx = asLatin1.IndexOf("(D:", StringComparison.Ordinal);
+            Assert.True(mIdx >= 0, "Không tìm thấy trường /M trong PDF đã ký để làm test.");
+            int digitIdx = mIdx + "(D:".Length;
+            byte[] inPlaceTampered = (byte[])signedBytes.Clone();
+            char origDigit = (char)inPlaceTampered[digitIdx];
+            inPlaceTampered[digitIdx] = (byte)(origDigit == '9' ? '0' : origDigit + 1);
+            string inPlacePdf = Path.Combine(dir, "tampered_inplace.pdf");
+            File.WriteAllBytes(inPlacePdf, inPlaceTampered);
+
+            var inPlaceSigs = MainForm.InspectPdfDigitalSignatures(inPlacePdf);
+            Assert.Single(inPlaceSigs);
+            Assert.Contains("không hợp lệ", inPlaceSigs[0].Status);
         }
         finally
         {
@@ -276,6 +294,42 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
     }
 
     [Fact]
+    public void AuditTrail_RecordAndQuery_TracksByFileHashNotByPath()
+    {
+        string dir = MakeTempDir();
+        string originalAuditPath = AuditTrail.AuditFilePath;
+        try
+        {
+            AuditTrail.AuditFilePath = Path.Combine(dir, "audit_test.json");
+
+            string pdfA = PdfSharpFixture.CreateSamplePdf(Path.Combine(dir, "a.pdf"), "DocA", 1);
+            string pdfB = PdfSharpFixture.CreateSamplePdf(Path.Combine(dir, "b.pdf"), "DocB", 1);
+
+            AuditTrail.RecordEvent("Mở file", pdfA);
+            AuditTrail.RecordEvent("Sửa chữ trực tiếp (Edit Text)", pdfA, "1 vùng chữ");
+            AuditTrail.RecordEvent("Mở file", pdfB);
+
+            var allEvents = AuditTrail.GetAllEvents();
+            Assert.Equal(3, allEvents.Count);
+
+            var aEvents = AuditTrail.GetEventsForFile(pdfA);
+            Assert.Equal(2, aEvents.Count);
+            Assert.All(aEvents, e => Assert.False(string.IsNullOrEmpty(e.FileHash)));
+
+            // Đổi tên file A (nội dung không đổi) -> vẫn truy ra đúng lịch sử theo hash.
+            string renamedPdfA = Path.Combine(dir, "a_renamed.pdf");
+            File.Move(pdfA, renamedPdfA);
+            var afterRenameEvents = AuditTrail.GetEventsForFile(renamedPdfA);
+            Assert.Equal(2, afterRenameEvents.Count);
+        }
+        finally
+        {
+            AuditTrail.AuditFilePath = originalAuditPath;
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void LicenseManager_GenerateAndVerify_DetectsTampering()
     {
         string key = LicenseManager.GenerateLicenseKey("Công ty ABC", validDays: 365);
@@ -366,5 +420,45 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
         t.Start();
         t.Join();
         if (threadEx != null) throw new Exception("STA failure: " + threadEx.Message, threadEx);
+    }
+
+    [Fact]
+    public void PdfA_ReadinessAndExport_StripsActionsAndEmbedsMetadata()
+    {
+        string dir = MakeTempDir();
+        try
+        {
+            string src = Path.Combine(dir, "source.pdf");
+            PdfSharpFixture.CreateSamplePdf(src, title: "Báo cáo", pages: 2);
+
+            using (var doc = PdfReader.Open(src, PdfDocumentOpenMode.Modify))
+            {
+                var openAction = new PdfDictionary(doc);
+                openAction.Elements["/S"] = new PdfName("/GoTo");
+                doc.Internals.Catalog.Elements["/OpenAction"] = openAction;
+                doc.Save(src);
+            }
+
+            using (var checkDoc = PdfReader.Open(src, PdfDocumentOpenMode.Import))
+            {
+                var report = MainForm.CheckPdfAReadiness(checkDoc);
+                Assert.True(report.HasJavaScript);
+                Assert.False(report.HasEncryption);
+            }
+
+            string outPath = Path.Combine(dir, "out_pdfa.pdf");
+            var resultReport = MainForm.ExportToPdfA(src, outPath, "2", "B");
+            Assert.True(resultReport.HasJavaScript);
+            Assert.True(File.Exists(outPath));
+
+            using var outDoc = PdfReader.Open(outPath, PdfDocumentOpenMode.Import);
+            Assert.Equal(2, outDoc.PageCount);
+            Assert.False(outDoc.Internals.Catalog.Elements.ContainsKey("/OpenAction"));
+            Assert.True(outDoc.Internals.Catalog.Elements.ContainsKey("/Metadata"));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 }

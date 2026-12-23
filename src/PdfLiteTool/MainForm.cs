@@ -1671,6 +1671,7 @@ public partial class MainForm : Form, IMessageFilter
             {
                 menu.Items.Add("Tìm & Che mờ tự động theo mẫu (CCCD, SĐT, Email, Từ khoá)...", null, (_, _) => RunProFeature("Che mờ tự động theo mẫu", OpenPatternRedactionDialog));
                 menu.Items.Add("Làm sạch siêu dữ liệu ẩn (Sanitize PDF)...", null, (_, _) => RunProFeature("Làm sạch siêu dữ liệu ẩn", OpenSanitizePdfDialog));
+                menu.Items.Add("Chuyển chuẩn lưu trữ PDF/A (PDF/A-1b, PDF/A-2b)...", null, (_, _) => RunProFeature("Chuyển chuẩn PDF/A", OpenExportPdfADialog));
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Gắn / Tách tệp đính kèm trong PDF (.docx, .xlsx, .xml)...", null, (_, _) => RunProFeature("Tệp đính kèm PDF", OpenPdfAttachmentsDialog));
                 menu.Items.Add("Tạo & Đóng mã QR / Barcode vector lên PDF...", null, (_, _) => OpenGenerateQrStampDialog());
@@ -1898,6 +1899,10 @@ public partial class MainForm : Form, IMessageFilter
         var logsBtn = MakeToolButton("Thư mục Log", "Mở thư mục chứa log riêng của từng chức năng", UiIcons.IconKind.Recent);
         logsBtn.Click += (_, _) => AppLogger.OpenLogsFolder();
         flow.Controls.Add(logsBtn);
+
+        var auditTrailBtn = MakeToolButton("Nhật ký file", "Xem lịch sử mở/sửa/ký số từng tệp PDF (theo dõi theo nội dung file, kể cả khi đổi tên)", UiIcons.IconKind.Recent);
+        auditTrailBtn.Click += (_, _) => OpenAuditTrailDialog();
+        flow.Controls.Add(auditTrailBtn);
 
         var cliBtn = MakeToolButton("Lệnh CLI", "Xem hướng dẫn chạy tự động qua dòng lệnh / Task Scheduler", UiIcons.IconKind.CopyText);
         cliBtn.Click += (_, _) => MessageBox.Show(this, CliRunner.GetUsageText(), "CLI Automation", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -3166,6 +3171,8 @@ public partial class MainForm : Form, IMessageFilter
 
             var doc = LoadPdfWithPasswordRetry(path);
             if (doc == null) return;
+
+            AuditTrail.RecordEvent("Mở file", path);
 
             SyncActiveTabFields();
 

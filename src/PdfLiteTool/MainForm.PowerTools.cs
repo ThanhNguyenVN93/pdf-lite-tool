@@ -50,6 +50,8 @@ public partial class MainForm
             new("Bảo mật", "Ký số điện tử (.pfx / .p12) & Kiểm tra chữ ký", "digital signature ky so pfx", OpenDigitalSignatureDialog),
             new("Bảo mật", "Tìm & Che mờ tự động theo từ khoá/mẫu (CCCD, SĐT...)", "pattern redaction che mo cccd sdt", OpenPatternRedactionDialog),
             new("Bảo mật", "Làm sạch siêu dữ liệu ẩn (Sanitize PDF)", "sanitize metadata lam sach an", OpenSanitizePdfDialog),
+            new("Bảo mật", "Chuyển chuẩn lưu trữ PDF/A (PDF/A-1b, PDF/A-2b)", "pdfa chuan luu tru archive", OpenExportPdfADialog),
+            new("Bảo mật", "Nhật ký thao tác file (Audit Trail)", "audit trail nhat ky lich su", OpenAuditTrailDialog),
             new("Bảo mật", "Gắn / Tách tệp đính kèm trong PDF", "attachment dinh kem embed", OpenPdfAttachmentsDialog),
             new("Bảo mật", "Tạo & Đóng mã QR / Barcode vector lên PDF", "qr barcode tao ma", OpenGenerateQrStampDialog),
 
