@@ -150,12 +150,18 @@ public partial class MainForm
         public void ScrollByDelta(int delta)
         {
             if (!_vScroll.Visible) return;
-            int step = SystemInformation.MouseWheelScrollLines * 28;
+            int step = Math.Max(120, SystemInformation.MouseWheelScrollLines * 42);
             int maxY = Math.Max(0, _totalHeight - ViewportSize.Height);
             _scrollY = Math.Clamp(_scrollY + (delta < 0 ? step : -step), 0, maxY);
             SyncScrollBarValues();
             Invalidate();
             _owner.OnContinuousViewportChanged();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ScrollByDelta(e.Delta);
         }
 
         public void PanBy(int dx, int dy)
@@ -367,6 +373,19 @@ public partial class MainForm
 
                 using var borderPen = new Pen(i + 1 == _owner._selectedPage ? AccentColor : Color.FromArgb(90, 128, 128, 128), i + 1 == _owner._selectedPage ? 2f : 1f);
                 g.DrawRectangle(borderPen, x, y, r.Width, r.Height);
+
+                // Nhãn số trang nhỏ ở góc trên phải để nhận biết rõ đang ở chế độ Cuộn liên tục
+                string pBadge = $"Tr.{i + 1}";
+                using (var badgeFont = new Font("Segoe UI", 7.5f, FontStyle.Bold))
+                using (var badgeBg = new SolidBrush(Color.FromArgb(175, 30, 41, 59)))
+                {
+                    var bSz = g.MeasureString(pBadge, badgeFont);
+                    float bx = x + r.Width - bSz.Width - 12;
+                    float by = y + 6;
+                    g.FillRectangle(badgeBg, bx, by, bSz.Width + 6, bSz.Height + 2);
+                    g.DrawString(pBadge, badgeFont, Brushes.White, bx + 3, by + 1);
+                }
+
                 _owner.DrawSearchHighlightsForPage(g, i + 1, r.Size, x, y);
                 _owner.DrawTtsHighlightForPage(g, i + 1, r.Size, x, y);
             }
@@ -644,6 +663,7 @@ public partial class MainForm
 
         if (_viewMode == ReaderViewMode.ContinuousScroll)
         {
+            _viewerHost.SuspendLayout();
             _pageFrame.Visible = false;
             _secondPageFrame.Visible = false;
             _viewerHost.AutoScroll = false;
@@ -652,11 +672,12 @@ public partial class MainForm
             _continuousCanvas.BringToFront();
             _searchBar.BringToFront();
             if (_presentationBar.Visible) _presentationBar.BringToFront();
-            _viewerHost.PerformLayout();
+            _viewerHost.ResumeLayout(performLayout: true);
             _continuousCanvas.PerformLayout();
             _continuousCanvas.ClearCache();
             _continuousCanvas.RebuildLayout(resetScroll: false);
             _continuousCanvas.ScrollToPage(_selectedPage);
+            _continuousCanvas.Refresh();
             UpdateStatusBar();
         }
         else

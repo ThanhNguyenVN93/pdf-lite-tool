@@ -257,4 +257,67 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
         Assert.Equal(4, paras.Count);
         Assert.Contains("ông Dung phai xac đinh di san.", paras[1]);
     }
+
+    [Fact]
+    public void ContinuousScroll_Diagnostic()
+    {
+        Exception? threadEx = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                string dir = MakeTempDir();
+                try
+                {
+                    using var doc = new PdfSharp.Pdf.PdfDocument();
+                    var p1 = doc.AddPage();
+                    using (var xg = PdfSharp.Drawing.XGraphics.FromPdfPage(p1))
+                    {
+                        xg.DrawRectangle(PdfSharp.Drawing.XBrushes.Red, 20, 20, 400, 400);
+                    }
+                    doc.AddPage();
+                    doc.AddPage();
+                    string pdf = Path.Combine(dir, "diag.pdf");
+                    doc.Save(pdf);
+
+                    using var form = new MainForm(pdf);
+                    form.Size = new System.Drawing.Size(1200, 800);
+                    form.Show();
+                    System.Windows.Forms.Application.DoEvents();
+
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    var enumType = typeof(MainForm).GetNestedType("ReaderViewMode", flags)!;
+                    var contVal = Enum.Parse(enumType, "ContinuousScroll");
+                    typeof(MainForm).GetMethod("SetViewMode", flags)!.Invoke(form, new[] { contVal });
+                    System.Windows.Forms.Application.DoEvents();
+
+                    var cc = (System.Windows.Forms.Control)typeof(MainForm).GetField("_continuousCanvas", flags)!.GetValue(form)!;
+                    var vh = (System.Windows.Forms.Panel)typeof(MainForm).GetField("_viewerHost", flags)!.GetValue(form)!;
+                    var rects = (System.Collections.IList)cc.GetType().GetField("_pageRects", flags)!.GetValue(cc)!;
+
+                    Assert.True(cc.Visible, "ContinuousCanvas not visible");
+                    Assert.True(cc.Width > 100 && cc.Height > 100, $"ContinuousCanvas size invalid: {cc.Size}, ViewerHost={vh.Size}");
+                    Assert.Equal(3, rects.Count);
+
+                    using var bmp = new System.Drawing.Bitmap(cc.Width, cc.Height);
+                    cc.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, cc.Width, cc.Height));
+                    var px = bmp.GetPixel(cc.Width / 2, 120);
+                    Assert.True(px.R > 180 && px.G < 80, $"Expected red PDF page pixel, got {px} (cc.Bounds={cc.Bounds}, vh.Controls[0]={vh.Controls[0].GetType().Name})");
+                    form.Close();
+                }
+                finally
+                {
+                    try { Directory.Delete(dir, true); } catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                threadEx = ex;
+            }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        if (threadEx != null) throw new Exception("STA failure: " + threadEx.Message, threadEx);
+    }
 }
