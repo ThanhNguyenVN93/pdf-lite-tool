@@ -533,7 +533,7 @@ public partial class MainForm
     // Fields cho Nhóm 1 (Đọc & Điều hướng)
     // ---------------------------------------------------------------
     private ReaderViewMode _viewMode = ReaderViewMode.SinglePage;
-    private bool _twoPageCoverSeparate = true;
+    private bool _twoPageCoverSeparate = false;
 
     private Guna2Panel _secondPageFrame = null!;
     private PictureBox _secondPageImage = null!;
@@ -647,19 +647,36 @@ public partial class MainForm
             _pageFrame.Visible = false;
             _secondPageFrame.Visible = false;
             _viewerHost.AutoScroll = false;
+            _viewerHost.AutoScrollPosition = Point.Empty;
             _continuousCanvas.Visible = true;
             _continuousCanvas.BringToFront();
             _searchBar.BringToFront();
+            if (_presentationBar.Visible) _presentationBar.BringToFront();
+            _viewerHost.PerformLayout();
+            _continuousCanvas.PerformLayout();
             _continuousCanvas.ClearCache();
             _continuousCanvas.RebuildLayout(resetScroll: false);
             _continuousCanvas.ScrollToPage(_selectedPage);
+            UpdateStatusBar();
         }
         else
         {
             _continuousCanvas.Visible = false;
             _continuousCanvas.ClearCache();
+            if (_viewMode == ReaderViewMode.TwoPage)
+            {
+                // Tự căn vừa 2 trang cạnh nhau nếu zoom hiện tại quá rộng so với khung nhìn
+                var sz = _document.PageSizes[Math.Clamp(_selectedPage - 1, 0, _pageCount - 1)];
+                float twoW = (sz.Width * 2f / 72f * BaseDpi * _zoom) + 48f;
+                if (twoW > _viewerHost.ClientSize.Width)
+                {
+                    FitToPage();
+                    return;
+                }
+            }
             RenderCurrentPage();
         }
+        AppLogger.Info("ViewMode", $"Chuyển chế độ xem -> {_viewMode} (Page={_selectedPage}/{_pageCount})");
         UpdateStatusBar();
     }
 
@@ -723,10 +740,13 @@ public partial class MainForm
             _pageFrame.Visible = false;
             _secondPageFrame.Visible = false;
             _viewerHost.AutoScroll = false;
+            _viewerHost.AutoScrollPosition = Point.Empty;
             _continuousCanvas.Visible = true;
             _continuousCanvas.BringToFront();
             _searchBar.BringToFront();
             if (_presentationBar.Visible) _presentationBar.BringToFront();
+            _viewerHost.PerformLayout();
+            _continuousCanvas.PerformLayout();
             _continuousCanvas.ClearCache();
             _continuousCanvas.RebuildLayout(resetScroll: false);
             _continuousCanvas.ScrollToPage(_selectedPage);
