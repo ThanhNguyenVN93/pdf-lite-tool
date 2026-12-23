@@ -1,0 +1,23 @@
+name = "pdflite-licensing"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+# Giá bán 1 license PRO (VND), loại vĩnh viễn (LIFETIME)
+[vars]
+PRICE_VND = 199000
+BANK_BIN = "970415"               # VietinBank
+BANK_ACCOUNT_NO = "0397474464"
+BANK_ACCOUNT_NAME = "NGUYEN MINH THANH"
+RESEND_FROM_EMAIL = "pro@nguyenthanhdev.com"
+ALLOWED_ORIGIN = "https://nguyenthanhdev.com"
+
+# Tạo KV namespace rồi dán id vào đây:
+#   wrangler kv namespace create ORDERS_KV
+[[kv_namespaces]]
+binding = "ORDERS_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Secrets (KHÔNG khai báo giá trị ở đây — set bằng lệnh `wrangler secret put <TÊN>`):
+#   PDFLITE_PRIVATE_KEY_PEM   - private key ký license (file pdflite_private_key_pkcs8.pem)
+#   RESEND_API_KEY            - API key của Resend
+#   SEPAY_WEBHOOK_SECRET      - secret tự đặt trong SePay dashboard, Worker sẽ đối chiếu header Authorization

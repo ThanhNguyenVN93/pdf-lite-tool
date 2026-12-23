@@ -1,0 +1,214 @@
+// PDF-lite Tool — Licensing service (Cloudflare Worker, free tier)
+// Routes:
+//   POST /api/orders            { email } -> { orderId, amount, qrUrl }
+//   GET  /api/orders/:id        -> { status, licenseKey? }
+//   POST /api/sepay-webhook     (called by SePay) -> matches transfer content to an order, issues the key
+
+function corsHeaders(env) {
+  return {
+    "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN,
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+}
+
+function json(data, status, env) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json", ...corsHeaders(env) },
+  });
+}
+
+function makeOrderId() {
+  const rand = crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
+  return `PDF${rand}`;
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function pemToArrayBuffer(pem) {
+  const b64 = pem
+    .replace(/-----BEGIN PRIVATE KEY-----/, "")
+    .replace(/-----END PRIVATE KEY-----/, "")
+    .replace(/\s+/g, "");
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function importPrivateKey(pem) {
+  const keyData = pemToArrayBuffer(pem);
+  return crypto.subtle.importKey(
+    "pkcs8",
+    keyData,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+}
+
+// Payload field order and format MUST byte-match LicenseManager.LicensePayload's
+// System.Text.Json serialization in the C# app (Customer, IssuedAt, ExpiresAt; no
+// spaces), since the RSA signature is computed over these exact bytes. Keep the
+// "Customer" value to plain ASCII (letters/digits/@/./_/- and space) so JSON escaping
+// never diverges between .NET's default encoder and JS's JSON.stringify.
+function safeCustomerName(raw) {
+  return raw.replace(/[^\x20-\x7E]/g, "").slice(0, 120).trim() || "Khach hang";
+}
+
+async function generateLicenseKey(customer, env) {
+  const payload = {
+    Customer: safeCustomerName(customer),
+    IssuedAt: new Date().toISOString().slice(0, 10),
+    ExpiresAt: "LIFETIME",
+  };
+  const json = JSON.stringify(payload);
+  const payloadBytes = new TextEncoder().encode(json);
+
+  const key = await importPrivateKey(env.PDFLITE_PRIVATE_KEY_PEM);
+  const sigBuffer = await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, key, payloadBytes);
+
+  return `PDFLITE-PRO-${bytesToBase64(payloadBytes)}.${bytesToBase64(new Uint8Array(sigBuffer))}`;
+}
+
+async function sendLicenseEmail(toEmail, licenseKey, env) {
+  const html = `
+    <p>Cảm ơn bạn đã mua <b>PDF-lite Tool PRO</b> (vĩnh viễn)!</p>
+    <p>License Key của bạn:</p>
+    <pre style="background:#f4f4f4;padding:12px;border-radius:6px;white-space:pre-wrap;word-break:break-all;">${licenseKey}</pre>
+    <p>Cách kích hoạt: mở PDF-lite Tool → bấm vào bất kỳ tính năng PRO nào → dán key vào ô "Nhập License Key" → bấm "Kích hoạt PRO".</p>
+    <p>Giữ email này để dùng lại key khi cần cài lại máy.</p>
+  `;
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: env.RESEND_FROM_EMAIL,
+      to: toEmail,
+      subject: "License Key PDF-lite Tool PRO của bạn",
+      html,
+    }),
+  });
+  if (!res.ok) {
+    console.error("Resend send failed", res.status, await res.text());
+  }
+}
+
+function buildQrUrl(orderId, amount, env) {
+  const params = new URLSearchParams({
+    amount: String(amount),
+    addInfo: orderId,
+    accountName: env.BANK_ACCOUNT_NAME,
+  });
+  return `https://img.vietqr.io/image/${env.BANK_BIN}-${env.BANK_ACCOUNT_NO}-compact2.png?${params.toString()}`;
+}
+
+async function handleCreateOrder(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400, env);
+  }
+  const email = (body.email || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return json({ error: "Email không hợp lệ" }, 400, env);
+  }
+
+  const orderId = makeOrderId();
+  const amount = Number(env.PRICE_VND);
+  const order = { email, amount, status: "pending", createdAt: new Date().toISOString() };
+
+  // Pending orders expire after 24h if never paid, to keep KV tidy.
+  await env.ORDERS_KV.put(`order:${orderId}`, JSON.stringify(order), { expirationTtl: 86400 });
+
+  return json({ orderId, amount, qrUrl: buildQrUrl(orderId, amount, env) }, 200, env);
+}
+
+async function handleGetOrder(orderId, env) {
+  const raw = await env.ORDERS_KV.get(`order:${orderId}`);
+  if (!raw) return json({ error: "Không tìm thấy đơn hàng" }, 404, env);
+  const order = JSON.parse(raw);
+  return json({ status: order.status, licenseKey: order.licenseKey || null }, 200, env);
+}
+
+async function handleSepayWebhook(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  if (auth !== `Apikey ${env.SEPAY_WEBHOOK_SECRET}`) {
+    return json({ error: "Unauthorized" }, 401, env);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400, env);
+  }
+
+  // SePay payload fields: transferType ("in"/"out"), transferAmount, content/description.
+  if (body.transferType !== "in") return json({ ok: true, skipped: "not an inbound transfer" }, 200, env);
+
+  const content = `${body.content || ""} ${body.description || ""}`.toUpperCase();
+  const match = content.match(/PDF[0-9A-F]{6}/);
+  if (!match) return json({ ok: true, skipped: "no order code found" }, 200, env);
+
+  const orderId = match[0];
+  const raw = await env.ORDERS_KV.get(`order:${orderId}`);
+  if (!raw) return json({ ok: true, skipped: "order not found" }, 200, env);
+
+  const order = JSON.parse(raw);
+  if (order.status === "completed") return json({ ok: true, skipped: "already completed" }, 200, env);
+
+  const transferAmount = Number(body.transferAmount || 0);
+  if (transferAmount < order.amount) {
+    return json({ ok: true, skipped: "amount too low", expected: order.amount, got: transferAmount }, 200, env);
+  }
+
+  const licenseKey = await generateLicenseKey(order.email, env);
+  order.status = "completed";
+  order.licenseKey = licenseKey;
+  order.completedAt = new Date().toISOString();
+
+  // No TTL now: keep the completed order (and its key) around for support/lookups.
+  await env.ORDERS_KV.put(`order:${orderId}`, JSON.stringify(order));
+
+  await sendLicenseEmail(order.email, licenseKey, env);
+
+  return json({ ok: true, orderId }, 200, env);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders(env) });
+    }
+
+    if (url.pathname === "/api/orders" && request.method === "POST") {
+      return handleCreateOrder(request, env);
+    }
+
+    const orderMatch = url.pathname.match(/^\/api\/orders\/([A-Z0-9]+)$/i);
+    if (orderMatch && request.method === "GET") {
+      return handleGetOrder(orderMatch[1].toUpperCase(), env);
+    }
+
+    if (url.pathname === "/api/sepay-webhook" && request.method === "POST") {
+      return handleSepayWebhook(request, env);
+    }
+
+    return json({ error: "Not found" }, 404, env);
+  },
+};

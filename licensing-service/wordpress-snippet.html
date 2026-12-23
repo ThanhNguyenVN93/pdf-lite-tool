@@ -1,0 +1,90 @@
+<!--
+  Dán toàn bộ khối này vào trang WordPress mới (Pages > Add New, slug "mua-pro"),
+  dùng block "Custom HTML" (hoặc Code Editor nếu dùng Classic Editor).
+  Nhớ sửa WORKER_URL bên dưới thành domain Worker thật sau khi deploy.
+-->
+<div id="pdflite-buy-pro" style="max-width:480px;margin:0 auto;font-family:inherit;">
+  <h2>Mua PDF-lite Tool PRO</h2>
+  <p>Giá: <strong>199.000đ</strong> — thanh toán 1 lần, dùng vĩnh viễn, nhận key qua email ngay sau khi chuyển khoản.</p>
+
+  <div id="pdflite-step-email">
+    <label for="pdflite-email" style="display:block;margin-bottom:6px;">Email nhận License Key:</label>
+    <input id="pdflite-email" type="email" placeholder="ban@example.com"
+           style="width:100%;padding:10px;font-size:15px;margin-bottom:12px;box-sizing:border-box;" />
+    <button id="pdflite-buy-btn" style="padding:10px 20px;font-size:15px;cursor:pointer;">
+      Mua PRO — 199.000đ
+    </button>
+    <p id="pdflite-error" style="color:#c00;display:none;margin-top:8px;"></p>
+  </div>
+
+  <div id="pdflite-step-qr" style="display:none;text-align:center;">
+    <p>Quét mã QR để chuyển khoản (giữ nguyên nội dung chuyển khoản, đừng sửa):</p>
+    <img id="pdflite-qr-img" style="max-width:280px;width:100%;" alt="VietQR" />
+    <p>Mã đơn hàng: <strong id="pdflite-order-id"></strong></p>
+    <p id="pdflite-waiting">⏳ Đang chờ xác nhận chuyển khoản...</p>
+  </div>
+
+  <div id="pdflite-step-done" style="display:none;text-align:center;">
+    <p>✅ Thanh toán thành công! License Key của bạn:</p>
+    <textarea readonly style="width:100%;height:70px;padding:8px;font-family:monospace;font-size:13px;"
+      id="pdflite-license-key"></textarea>
+    <p>Key cũng đã được gửi tới email bạn đăng ký.</p>
+  </div>
+</div>
+
+<script>
+(function () {
+  // Sửa thành domain Worker thật sau khi deploy, ví dụ:
+  // "https://pdflite-licensing.<your-subdomain>.workers.dev"
+  // hoặc domain riêng nếu đã gắn custom route, ví dụ "https://api.nguyenthanhdev.com"
+  var WORKER_URL = "https://pdflite-licensing.YOUR-SUBDOMAIN.workers.dev";
+
+  var stepEmail = document.getElementById("pdflite-step-email");
+  var stepQr = document.getElementById("pdflite-step-qr");
+  var stepDone = document.getElementById("pdflite-step-done");
+  var errorEl = document.getElementById("pdflite-error");
+  var pollTimer = null;
+
+  document.getElementById("pdflite-buy-btn").addEventListener("click", function () {
+    var email = document.getElementById("pdflite-email").value.trim();
+    errorEl.style.display = "none";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errorEl.textContent = "Vui lòng nhập email hợp lệ.";
+      errorEl.style.display = "block";
+      return;
+    }
+
+    fetch(WORKER_URL + "/api/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email }),
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.error) throw new Error(data.error);
+
+        document.getElementById("pdflite-qr-img").src = data.qrUrl;
+        document.getElementById("pdflite-order-id").textContent = data.orderId;
+        stepEmail.style.display = "none";
+        stepQr.style.display = "block";
+
+        pollTimer = setInterval(function () {
+          fetch(WORKER_URL + "/api/orders/" + data.orderId)
+            .then(function (r) { return r.json(); })
+            .then(function (status) {
+              if (status.status === "completed" && status.licenseKey) {
+                clearInterval(pollTimer);
+                document.getElementById("pdflite-license-key").value = status.licenseKey;
+                stepQr.style.display = "none";
+                stepDone.style.display = "block";
+              }
+            });
+        }, 3000);
+      })
+      .catch(function (err) {
+        errorEl.textContent = "Lỗi: " + err.message;
+        errorEl.style.display = "block";
+      });
+  });
+})();
+</script>
