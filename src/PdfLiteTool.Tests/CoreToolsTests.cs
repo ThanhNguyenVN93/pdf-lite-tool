@@ -242,4 +242,19 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
         string tampered = key[..^1] + last;
         Assert.False(LicenseManager.VerifyKeyString(tampered, out _, out _));
     }
+
+    [Fact]
+    public void BrokenVietnameseDetection_And_ParagraphMerge_Work()
+    {
+        string broken = "Ba Nguyên Quynh Lưu, ba Hoa (ơ nươc ngoai), ông Dung (chông ba Lưu), phai xac đinh di san thưa kê cua ngươi chêt đê lai.";
+        string valid = "Bà Nguyễn Quỳnh Lưu, bà Hoa (ở nước ngoài), ông Dũng (chồng bà Lưu), phải xác định di sản thừa kế của người chết để lại.";
+
+        Assert.True(MainForm.IsBrokenVietnameseText(broken));
+        Assert.False(MainForm.IsBrokenVietnameseText(valid));
+
+        string wrapped = "DÂN SỰ CƠ BẢN\nBa Nguyên Quynh Lưu, ba Hoa (ơ nươc ngoai), ông Dung\nphai xac đinh di san.\nCâu 1. Xác định thẩm quyền:\n- NĐ: bà Nguyễn Thị Hạnh";
+        var paras = MainForm.MergeWrappedPdfLinesToParagraphs(wrapped);
+        Assert.Equal(4, paras.Count);
+        Assert.Contains("ông Dung phai xac đinh di san.", paras[1]);
+    }
 }

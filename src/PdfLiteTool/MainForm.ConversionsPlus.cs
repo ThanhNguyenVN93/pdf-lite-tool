@@ -38,7 +38,9 @@ public partial class MainForm
     {
         usedOcr = false;
         string text = forceOcr ? string.Empty : (doc.GetPdfText(pageIndex)?.Trim() ?? string.Empty);
-        if (!string.IsNullOrWhiteSpace(text) || (!autoOcr && !forceOcr)) return text;
+        bool brokenViet = autoOcr && !forceOcr && !string.IsNullOrWhiteSpace(text) && IsBrokenVietnameseText(text);
+        if (!string.IsNullOrWhiteSpace(text) && !brokenViet) return text;
+        if (!autoOcr && !forceOcr) return text;
 
         ocrEngine ??= new TesseractEngine(tessdataPath, langCode, EngineMode.Default);
         tempImg ??= Path.Combine(Path.GetTempPath(), $"pdflitetool_conv_{Guid.NewGuid():N}.png");
@@ -91,6 +93,91 @@ public partial class MainForm
             }
         }
         return false;
+    }
+
+    internal static bool IsBrokenVietnameseText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length < 40) return false;
+        const string baseViet = "ăâđêôơưĂÂĐÊÔƠƯ";
+        const string tonedViet = "áàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵÁÀẢÃẠẤẦẨẪẬẮẰẲẴẶÉÈẺẼẸẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌỐỒỔỖỘỚỜỞỠỢÚÙỦŨỤỨỪỬỮỰÝỲỶỸỴ";
+
+        int baseCount = 0;
+        int tonedCount = 0;
+        foreach (char ch in text)
+        {
+            if (baseViet.IndexOf(ch) >= 0) baseCount++;
+            else if (tonedViet.IndexOf(ch) >= 0) tonedCount++;
+        }
+
+        // Văn bản tiếng Việt có nhiều chữ ăâđêôơư nhưng hầu như không có dấu thanh (sắc/huyền/hỏi/ngã/nặng)
+        return baseCount >= 4 && tonedCount * 10 < baseCount;
+    }
+
+    internal static List<string> MergeWrappedPdfLinesToParagraphs(string rawText)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(rawText)) return result;
+
+        var lines = rawText.Replace("\r\n", "\n").Split('\n');
+        var cur = new StringBuilder();
+
+        static bool IsNewParagraphStarter(string line)
+        {
+            if (line.StartsWith("- ") || line.StartsWith("+ ") || line.StartsWith("• ") ||
+                line.StartsWith("* ") || line.StartsWith("=> ") || line.StartsWith("-> "))
+                return true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(line, @"^(?:Câu|Bài|Chương|Điều|Mục|Phần|ĐỀ\s+BÀI)\s+[\dIVXLCDM]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                return true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(line, @"^(?:\d+[\.\)]|[a-zA-Z][\.\)])\s+"))
+                return true;
+            return false;
+        }
+
+        void Flush()
+        {
+            if (cur.Length > 0)
+            {
+                result.Add(cur.ToString().Trim());
+                cur.Clear();
+            }
+        }
+
+        string prevRawLine = "";
+        foreach (string rLine in lines)
+        {
+            string line = rLine.Trim();
+            if (string.IsNullOrEmpty(line))
+            {
+                Flush();
+                prevRawLine = "";
+                continue;
+            }
+
+            if (cur.Length == 0)
+            {
+                cur.Append(line);
+                prevRawLine = line;
+                continue;
+            }
+
+            bool prevEndsSentence = prevRawLine.EndsWith('.') || prevRawLine.EndsWith('?') ||
+                                    prevRawLine.EndsWith('!') || prevRawLine.EndsWith(':');
+            bool prevShortHeading = prevRawLine.Length < 48 && !prevRawLine.EndsWith(',');
+            bool startsNew = IsNewParagraphStarter(line);
+
+            if (startsNew || (prevEndsSentence && (char.IsUpper(line[0]) || prevShortHeading)) || prevShortHeading && prevRawLine == prevRawLine.ToUpperInvariant())
+            {
+                Flush();
+                cur.Append(line);
+            }
+            else
+            {
+                cur.Append(' ').Append(line);
+            }
+            prevRawLine = line;
+        }
+        Flush();
+        return result;
     }
 
     // ---------------------------------------------------------------
@@ -165,6 +252,14 @@ public partial class MainForm
             Margin = new Padding(18, 0, 0, 6),
         };
 
+        var pageBreakCheck = new CheckBox
+        {
+            Text = "Giữ ngắt trang cứng sau mỗi trang PDF (dễ tạo trang trống ngắn)",
+            AutoSize = true,
+            Checked = false,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+
         var wordFontCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(18, 0, 0, 14) };
         wordFontCombo.Items.AddRange(new object[] { "Times New Roman", "Arial", "Calibri" });
         wordFontCombo.SelectedIndex = 0;
@@ -174,6 +269,7 @@ public partial class MainForm
             bool textMode = modeCombo.SelectedIndex == 0;
             ocrCheck.Enabled = textMode;
             forceOcrCheck.Enabled = textMode && ocrCheck.Checked;
+            pageBreakCheck.Enabled = textMode;
             wordFontCombo.Enabled = textMode;
         }
         modeCombo.SelectedIndexChanged += (_, _) => SyncOcrEnabled();
@@ -186,6 +282,7 @@ public partial class MainForm
         layout.Controls.Add(modeCombo);
         layout.Controls.Add(ocrCheck);
         if (showForceOcr) layout.Controls.Add(forceOcrCheck);
+        layout.Controls.Add(pageBreakCheck);
         layout.Controls.Add(wordFontCombo);
 
         var btns = new FlowLayoutPanel { Width = 380, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
@@ -217,6 +314,7 @@ public partial class MainForm
         bool imageLayoutMode = modeCombo.SelectedIndex == 1;
         bool autoOcr = !imageLayoutMode && ocrCheck.Checked;
         bool forceOcr = autoOcr && forceOcrCheck.Checked;
+        bool preservePageBreaks = imageLayoutMode || pageBreakCheck.Checked;
         string wordFont = wordFontCombo.SelectedItem?.ToString() ?? "Times New Roman";
         string tessdataPath = Path.Combine(AppContext.BaseDirectory, "tessdata");
         string langCode = ResolveOcrLangCode(tessdataPath);
@@ -248,7 +346,7 @@ public partial class MainForm
         try
         {
             int ocrPages = WritePdfPagesToDocx(_document, _rotation, pages, imageLayoutMode, autoOcr, tessdataPath, langCode, saveDlg.FileName, forceOcr, wordFont,
-                (cur, tot, msg) => ReportProgress(cur, tot, msg));
+                (cur, tot, msg) => ReportProgress(cur, tot, msg), preservePageBreaks);
             AppLogger.Info("PdfToWord", $"Hoàn tất: {pages.Count} trang (OCR {ocrPages} trang) -> '{saveDlg.FileName}'");
             string msg = imageLayoutMode
                 ? $"Đã xuất {pages.Count} trang (giữ nguyên bố cục) sang:\n{Path.GetFileName(saveDlg.FileName)}"
@@ -280,7 +378,8 @@ public partial class MainForm
         string outDocxPath,
         bool forceOcr = false,
         string wordFont = "Times New Roman",
-        Action<int, int, string>? onProgress = null)
+        Action<int, int, string>? onProgress = null,
+        bool preservePageBreaks = false)
     {
         if (File.Exists(outDocxPath)) File.Delete(outDocxPath);
 
@@ -365,19 +464,22 @@ public partial class MainForm
                     if (usedOcr) ocrCount++;
 
                     string safeFont = SanitizeXmlText(wordFont);
-                    string rPr = $"<w:rPr><w:rFonts w:ascii=\"{safeFont}\" w:hAnsi=\"{safeFont}\" w:cs=\"{safeFont}\"/><w:sz w:val=\"24\"/></w:rPr>";
-                    var lines = text.Replace("\r\n", "\n").Split('\n');
-                    foreach (var line in lines)
+                    string pPr = "<w:pPr><w:spacing w:after=\"100\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr>";
+                    string rPr = $"<w:rPr><w:rFonts w:ascii=\"{safeFont}\" w:hAnsi=\"{safeFont}\" w:cs=\"{safeFont}\"/><w:sz w:val=\"22\"/></w:rPr>";
+                    var paragraphs = MergeWrappedPdfLinesToParagraphs(text);
+                    foreach (var para in paragraphs)
                     {
-                        docBody.Append("<w:p><w:r>");
+                        docBody.Append("<w:p>");
+                        docBody.Append(pPr);
+                        docBody.Append("<w:r>");
                         docBody.Append(rPr);
                         docBody.Append("<w:t xml:space=\"preserve\">");
-                        docBody.Append(SanitizeXmlText(line));
+                        docBody.Append(SanitizeXmlText(para));
                         docBody.Append("</w:t></w:r></w:p>");
                     }
                 }
 
-                if (pIdx < pages.Count - 1)
+                if ((imageLayoutMode || preservePageBreaks) && pIdx < pages.Count - 1)
                 {
                     docBody.Append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
                 }
