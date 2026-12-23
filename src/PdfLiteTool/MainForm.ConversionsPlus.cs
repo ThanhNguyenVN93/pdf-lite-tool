@@ -60,6 +60,192 @@ public partial class MainForm
         return text;
     }
 
+    // ---------------------------------------------------------------
+    // 6.1.2 Giữ bố cục nâng cao: phát hiện & sắp đúng thứ tự đọc cho văn bản 2 cột
+    // ---------------------------------------------------------------
+    internal readonly struct TextWordBox
+    {
+        public string Text { get; init; }
+        public float Left { get; init; }
+        public float Right { get; init; }
+        /// <summary>Cạnh trên của từ theo toạ độ PDF gốc (giá trị càng lớn càng gần đỉnh trang).</summary>
+        public float Top { get; init; }
+        public float Bottom { get; init; }
+    }
+
+    /// <summary>
+    /// Trích văn bản của 1 trang theo đúng thứ tự đọc nếu phát hiện bố cục 2 cột (báo cáo, tạp chí...).
+    /// Nếu không chắc chắn là 2 cột, trả về nguyên văn bản gốc (fallbackText) để không phá vỡ layout 1 cột bình thường.
+    /// </summary>
+    private static string GetPageTextPreferColumnOrder(PdfDocument doc, int pageIndex, string fallbackText)
+    {
+        if (string.IsNullOrWhiteSpace(fallbackText)) return fallbackText;
+        try
+        {
+            var sizePts = doc.PageSizes[pageIndex];
+            float pageWidth = sizePts.Width;
+            if (pageWidth <= 0) return fallbackText;
+
+            var words = new List<TextWordBox>();
+            int i = 0;
+            int n = fallbackText.Length;
+            while (i < n)
+            {
+                while (i < n && char.IsWhiteSpace(fallbackText[i])) i++;
+                int start = i;
+                while (i < n && !char.IsWhiteSpace(fallbackText[i])) i++;
+                if (i <= start) continue;
+
+                var rects = doc.GetTextBounds(new PdfTextSpan(pageIndex, start, i - start));
+                if (rects == null || rects.Count == 0) continue;
+
+                float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+                bool any = false;
+                foreach (var pr in rects)
+                {
+                    if (!pr.IsValid || pr.Page != pageIndex) continue;
+                    any = true;
+                    minX = Math.Min(minX, Math.Min(pr.Bounds.Left, pr.Bounds.Right));
+                    maxX = Math.Max(maxX, Math.Max(pr.Bounds.Left, pr.Bounds.Right));
+                    minY = Math.Min(minY, Math.Min(pr.Bounds.Top, pr.Bounds.Bottom));
+                    maxY = Math.Max(maxY, Math.Max(pr.Bounds.Top, pr.Bounds.Bottom));
+                }
+                if (any) words.Add(new TextWordBox { Text = fallbackText.Substring(start, i - start), Left = minX, Right = maxX, Top = maxY, Bottom = minY });
+            }
+
+            return TryReorderTwoColumnText(words, pageWidth) ?? fallbackText;
+        }
+        catch
+        {
+            return fallbackText;
+        }
+    }
+
+    /// <summary>
+    /// Thuật toán thuần (không phụ thuộc PdfiumViewer) để kiểm tra & dựng lại thứ tự đọc 2 cột từ toạ độ từ.
+    /// Trả về null nếu không đủ tin cậy để coi là bố cục 2 cột thật sự (an toàn: bên gọi giữ nguyên văn bản gốc).
+    /// </summary>
+    internal static string? TryReorderTwoColumnText(List<TextWordBox> words, float pageWidth)
+    {
+        if (words == null || words.Count < 20 || pageWidth <= 0) return null;
+
+        // 1. Nhóm các từ thành từng dòng theo toạ độ Y tâm, dung sai bằng nửa chiều cao chữ trung bình.
+        float avgHeight = words.Average(w => Math.Max(1f, Math.Abs(w.Top - w.Bottom)));
+        float lineTolerance = Math.Max(2f, avgHeight * 0.55f);
+
+        var sortedByY = words.OrderByDescending(w => (w.Top + w.Bottom) / 2f).ToList();
+        var lines = new List<List<TextWordBox>>();
+        foreach (var w in sortedByY)
+        {
+            float wy = (w.Top + w.Bottom) / 2f;
+            if (lines.Count > 0)
+            {
+                var curLine = lines[^1];
+                float lineY = (curLine[0].Top + curLine[0].Bottom) / 2f;
+                if (Math.Abs(wy - lineY) <= lineTolerance)
+                {
+                    curLine.Add(w);
+                    continue;
+                }
+            }
+            lines.Add(new List<TextWordBox> { w });
+        }
+
+        if (lines.Count < 6) return null;
+
+        // 2. Chỉ các dòng "hẹp" (không trải gần hết bề rộng trang) mới có thể là dòng thuộc 1 trong 2 cột.
+        const float narrowFrac = 0.62f;
+        var narrowLineSpans = lines
+            .Select(l => (Line: l, MinX: l.Min(w => Math.Min(w.Left, w.Right)), MaxX: l.Max(w => Math.Max(w.Left, w.Right))))
+            .Where(s => (s.MaxX - s.MinX) < pageWidth * narrowFrac)
+            .ToList();
+
+        if (narrowLineSpans.Count < lines.Count * 0.5) return null;
+
+        // 3. Quét khe trống dọc (không bị dòng hẹp nào che) trong khoảng 15%-85% bề rộng trang.
+        const int bins = 200;
+        var covered = new bool[bins];
+        foreach (var s in narrowLineSpans)
+        {
+            int b0 = Math.Clamp((int)(s.MinX / pageWidth * bins), 0, bins - 1);
+            int b1 = Math.Clamp((int)(s.MaxX / pageWidth * bins), 0, bins - 1);
+            for (int b = b0; b <= b1; b++) covered[b] = true;
+        }
+
+        int loBin = (int)(0.15f * bins);
+        int hiBin = (int)(0.85f * bins);
+        int bestGapStart = -1, bestGapLen = 0, curStart = -1, curLen = 0;
+        for (int b = loBin; b <= hiBin; b++)
+        {
+            if (!covered[b])
+            {
+                if (curStart < 0) curStart = b;
+                curLen++;
+            }
+            else
+            {
+                if (curLen > bestGapLen) { bestGapLen = curLen; bestGapStart = curStart; }
+                curStart = -1; curLen = 0;
+            }
+        }
+        if (curLen > bestGapLen) { bestGapLen = curLen; bestGapStart = curStart; }
+
+        const float minGapWidthFrac = 0.015f;
+        if (bestGapStart < 0 || bestGapLen < bins * minGapWidthFrac) return null;
+
+        float gutterX = (bestGapStart + bestGapLen / 2f) / (float)bins * pageWidth;
+
+        // 4. Xác nhận: không có dòng hẹp nào vắt ngang qua khe cột vừa tìm được, và cả 2 bên đều có đủ dòng.
+        bool anyLineCrossesGutter = narrowLineSpans.Any(s => s.MinX < gutterX && s.MaxX > gutterX);
+        if (anyLineCrossesGutter) return null;
+
+        int leftCount = narrowLineSpans.Count(s => s.MaxX <= gutterX);
+        int rightCount = narrowLineSpans.Count(s => s.MinX >= gutterX);
+        if (leftCount < 3 || rightCount < 3) return null;
+
+        // 5. Dựng lại văn bản: dòng rộng (tiêu đề/đầu mục chạy hết trang) giữ nguyên vị trí theo chiều dọc gốc;
+        //    các dòng hẹp liên tiếp giữa 2 dòng rộng được gom thành 1 khối, xuất cột trái trước rồi đến cột phải.
+        static void AppendLine(StringBuilder sb, List<TextWordBox> line)
+        {
+            string text = string.Join(" ", line.OrderBy(w => Math.Min(w.Left, w.Right)).Select(w => w.Text));
+            sb.Append(text).Append('\n');
+        }
+
+        var sb = new StringBuilder();
+        var buffer = new List<List<TextWordBox>>();
+
+        void FlushColumnBlock()
+        {
+            if (buffer.Count == 0) return;
+            var left = buffer.Where(l => l.Max(w => Math.Max(w.Left, w.Right)) <= gutterX).ToList();
+            var right = buffer.Where(l => l.Min(w => Math.Min(w.Left, w.Right)) >= gutterX).ToList();
+            foreach (var l in left) AppendLine(sb, l);
+            foreach (var l in right) AppendLine(sb, l);
+            buffer.Clear();
+        }
+
+        foreach (var line in lines)
+        {
+            float lineMinX = line.Min(w => Math.Min(w.Left, w.Right));
+            float lineMaxX = line.Max(w => Math.Max(w.Left, w.Right));
+            bool isNarrow = (lineMaxX - lineMinX) < pageWidth * narrowFrac;
+            bool belongsToOneColumn = lineMaxX <= gutterX || lineMinX >= gutterX;
+
+            if (isNarrow && belongsToOneColumn)
+            {
+                buffer.Add(line);
+            }
+            else
+            {
+                FlushColumnBlock();
+                AppendLine(sb, line);
+            }
+        }
+        FlushColumnBlock();
+
+        return sb.ToString();
+    }
+
     private static string SanitizeXmlText(string input)
     {
         if (string.IsNullOrEmpty(input)) return string.Empty;
@@ -197,7 +383,7 @@ public partial class MainForm
         {
             Text = "Chuyển PDF sang Word (.docx)",
             Width = 435,
-            Height = showForceOcr ? 415 : 385,
+            Height = showForceOcr ? 445 : 415,
             StartPosition = FormStartPosition.CenterParent,
             MinimizeBox = false,
             MaximizeBox = false,
@@ -260,6 +446,14 @@ public partial class MainForm
             Margin = new Padding(0, 0, 0, 6),
         };
 
+        var columnAwareCheck = new CheckBox
+        {
+            Text = "Tự phát hiện & giữ đúng thứ tự đọc cho văn bản 2 cột (chậm hơn)",
+            AutoSize = true,
+            Checked = false,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+
         var wordFontCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(18, 0, 0, 14) };
         wordFontCombo.Items.AddRange(new object[] { "Times New Roman", "Arial", "Calibri" });
         wordFontCombo.SelectedIndex = 0;
@@ -270,6 +464,7 @@ public partial class MainForm
             ocrCheck.Enabled = textMode;
             forceOcrCheck.Enabled = textMode && ocrCheck.Checked;
             pageBreakCheck.Enabled = textMode;
+            columnAwareCheck.Enabled = textMode;
             wordFontCombo.Enabled = textMode;
         }
         modeCombo.SelectedIndexChanged += (_, _) => SyncOcrEnabled();
@@ -283,6 +478,7 @@ public partial class MainForm
         layout.Controls.Add(ocrCheck);
         if (showForceOcr) layout.Controls.Add(forceOcrCheck);
         layout.Controls.Add(pageBreakCheck);
+        layout.Controls.Add(columnAwareCheck);
         layout.Controls.Add(wordFontCombo);
 
         var btns = new FlowLayoutPanel { Width = 380, FlowDirection = FlowDirection.RightToLeft, AutoSize = true };
@@ -324,6 +520,7 @@ public partial class MainForm
         bool autoOcr = !imageLayoutMode && ocrCheck.Checked;
         bool forceOcr = autoOcr && forceOcrCheck.Checked;
         bool preservePageBreaks = imageLayoutMode || pageBreakCheck.Checked;
+        bool columnAware = !imageLayoutMode && columnAwareCheck.Checked;
         string wordFont = wordFontCombo.SelectedItem?.ToString() ?? "Times New Roman";
         string tessdataPath = Path.Combine(AppContext.BaseDirectory, "tessdata");
         string langCode = ResolveOcrLangCode(tessdataPath);
@@ -355,7 +552,7 @@ public partial class MainForm
         try
         {
             int ocrPages = WritePdfPagesToDocx(_document, _rotation, pages, imageLayoutMode, autoOcr, tessdataPath, langCode, saveDlg.FileName, forceOcr, wordFont,
-                (cur, tot, msg) => ReportProgress(cur, tot, msg), preservePageBreaks);
+                (cur, tot, msg) => ReportProgress(cur, tot, msg), preservePageBreaks, columnAware);
             AppLogger.Info("PdfToWord", $"Hoàn tất: {pages.Count} trang (OCR {ocrPages} trang) -> '{saveDlg.FileName}'");
             string msg = imageLayoutMode
                 ? $"Đã xuất {pages.Count} trang (giữ nguyên bố cục) sang:\n{Path.GetFileName(saveDlg.FileName)}"
@@ -388,7 +585,8 @@ public partial class MainForm
         bool forceOcr = false,
         string wordFont = "Times New Roman",
         Action<int, int, string>? onProgress = null,
-        bool preservePageBreaks = false)
+        bool preservePageBreaks = false,
+        bool columnAware = false)
     {
         if (File.Exists(outDocxPath)) File.Delete(outDocxPath);
 
@@ -471,6 +669,10 @@ public partial class MainForm
                 {
                     string text = ExtractPageTextWithOptionalOcr(doc, idx, rotation, autoOcr, tessdataPath, langCode, ref ocrEngine, ref tempImg, out bool usedOcr, forceOcr);
                     if (usedOcr) ocrCount++;
+                    if (columnAware && !usedOcr)
+                    {
+                        text = GetPageTextPreferColumnOrder(doc, idx, text);
+                    }
 
                     string safeFont = SanitizeXmlText(wordFont);
                     string rPr = $"<w:rPr><w:rFonts w:ascii=\"{safeFont}\" w:hAnsi=\"{safeFont}\" w:cs=\"{safeFont}\"/><w:sz w:val=\"22\"/></w:rPr>";

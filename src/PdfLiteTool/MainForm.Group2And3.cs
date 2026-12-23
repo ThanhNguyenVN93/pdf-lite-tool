@@ -155,6 +155,7 @@ public partial class MainForm
     private void ToggleRedactMode()
     {
         if (_highlightMode && !_redactMode) ToggleHighlightMode();
+        if (_editTextMode && !_redactMode) ToggleEditTextMode();
 
         _redactMode = !_redactMode;
         _pageImage.Cursor = _redactMode ? Cursors.Cross : Cursors.Default;

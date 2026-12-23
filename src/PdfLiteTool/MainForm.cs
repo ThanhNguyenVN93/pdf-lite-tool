@@ -1327,6 +1327,11 @@ public partial class MainForm : Form, IMessageFilter
         flow.Controls.Add(_redactToolbarBtn);
         _pdfRequiredControls.Add(_redactToolbarBtn);
 
+        _editTextToolbarBtn = MakeToolButton("Sửa chữ", "Kéo khoanh vùng chữ cần sửa: tự che vùng cũ và vẽ đè chữ mới (Edit Text)", UiIcons.IconKind.Typewriter);
+        _editTextToolbarBtn.Click += (_, _) => ToggleEditTextMode();
+        flow.Controls.Add(_editTextToolbarBtn);
+        _pdfRequiredControls.Add(_editTextToolbarBtn);
+
         _invertToolbarBtn = MakeToolButton("Đảo màu", "Đảo màu trang PDF để đọc ban đêm dịu mắt", UiIcons.IconKind.Contrast);
         _invertToolbarBtn.Click += (_, _) => ToggleInvertPdfColors();
         flow.Controls.Add(_invertToolbarBtn);

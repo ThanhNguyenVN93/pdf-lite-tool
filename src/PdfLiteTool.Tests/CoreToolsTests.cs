@@ -229,6 +229,53 @@ public class CoreToolsTests : IClassFixture<PdfSharpFixture>
     }
 
     [Fact]
+    public void TryReorderTwoColumnText_TwoColumnLayout_GroupsLeftThenRight()
+    {
+        const float pageWidth = 600f;
+        var words = new List<MainForm.TextWordBox>();
+
+        for (int row = 0; row < 10; row++)
+        {
+            float leftY = 700f - row * 20f;
+            float rightY = 690f - row * 20f;
+
+            words.Add(new MainForm.TextWordBox { Text = $"L{row}a", Left = 50, Right = 90, Top = leftY + 6, Bottom = leftY - 6 });
+            words.Add(new MainForm.TextWordBox { Text = $"L{row}b", Left = 110, Right = 150, Top = leftY + 6, Bottom = leftY - 6 });
+            words.Add(new MainForm.TextWordBox { Text = $"L{row}c", Left = 170, Right = 210, Top = leftY + 6, Bottom = leftY - 6 });
+
+            words.Add(new MainForm.TextWordBox { Text = $"R{row}a", Left = 350, Right = 390, Top = rightY + 6, Bottom = rightY - 6 });
+            words.Add(new MainForm.TextWordBox { Text = $"R{row}b", Left = 410, Right = 450, Top = rightY + 6, Bottom = rightY - 6 });
+            words.Add(new MainForm.TextWordBox { Text = $"R{row}c", Left = 470, Right = 510, Top = rightY + 6, Bottom = rightY - 6 });
+        }
+
+        string? result = MainForm.TryReorderTwoColumnText(words, pageWidth);
+
+        Assert.NotNull(result);
+        int lastLeftIdx = result!.LastIndexOf("L9c", StringComparison.Ordinal);
+        int firstRightIdx = result.IndexOf("R0a", StringComparison.Ordinal);
+        Assert.True(lastLeftIdx >= 0 && firstRightIdx >= 0 && lastLeftIdx < firstRightIdx,
+            $"Mong đợi toàn bộ cột trái đứng trước cột phải. result=\n{result}");
+    }
+
+    [Fact]
+    public void TryReorderTwoColumnText_SingleColumnWideLines_ReturnsNullFallback()
+    {
+        const float pageWidth = 600f;
+        var words = new List<MainForm.TextWordBox>();
+
+        for (int row = 0; row < 10; row++)
+        {
+            float y = 700f - row * 20f;
+            words.Add(new MainForm.TextWordBox { Text = $"W{row}a", Left = 40, Right = 140, Top = y + 6, Bottom = y - 6 });
+            words.Add(new MainForm.TextWordBox { Text = $"W{row}b", Left = 160, Right = 280, Top = y + 6, Bottom = y - 6 });
+            words.Add(new MainForm.TextWordBox { Text = $"W{row}c", Left = 300, Right = 440, Top = y + 6, Bottom = y - 6 });
+        }
+
+        string? result = MainForm.TryReorderTwoColumnText(words, pageWidth);
+        Assert.Null(result);
+    }
+
+    [Fact]
     public void LicenseManager_GenerateAndVerify_DetectsTampering()
     {
         string key = LicenseManager.GenerateLicenseKey("Công ty ABC", validDays: 365);

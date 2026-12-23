@@ -59,6 +59,7 @@ public partial class MainForm
     private void ToggleHighlightMode()
     {
         if (_redactMode && !_highlightMode) ToggleRedactMode();
+        if (_editTextMode && !_highlightMode) ToggleEditTextMode();
         _highlightMode = !_highlightMode;
         _pageImage.Cursor = _highlightMode ? Cursors.Cross : Cursors.Default;
         _highlightToolbarBtn.FillColor = _highlightMode ? ColorTranslator.FromHtml("#FEF3C7") : RibbonBgColor;
@@ -95,6 +96,7 @@ public partial class MainForm
             _ = TryStartTtsAtClickAsync(lPage, _pageImage.Size, e.Location);
             return;
         }
+        if (TryBeginEditText(_pageImage, e)) return;
         if (TryBeginSmartSnip(_pageImage, e)) return;
         if (TryBeginTtsRegionSelect(_pageImage, e)) return;
         if (TryBeginMarqueeZoom(_pageImage, e)) return;
@@ -129,6 +131,7 @@ public partial class MainForm
 
     private void PageImage_MouseMove(object? sender, MouseEventArgs e)
     {
+        if (TryMoveEditText(_pageImage, e)) return;
         if (TryMoveSmartSnip(_pageImage, e)) return;
         if (TryMoveTtsRegionSelect(_pageImage, e)) return;
         if (TryMoveMarqueeZoom(_pageImage, e)) return;
@@ -168,6 +171,7 @@ public partial class MainForm
     private void PageImage_MouseUp(object? sender, MouseEventArgs e)
     {
         int leftPage = _viewMode == ReaderViewMode.TwoPage ? GetTwoPagePair(_selectedPage).LeftPage : _selectedPage;
+        if (TryEndEditText(_pageImage, leftPage)) return;
         if (TryEndSmartSnip(_pageImage, leftPage)) return;
         if (TryEndTtsRegionSelect(_pageImage, leftPage)) return;
         if (TryEndMarqueeZoom(_pageImage)) return;
@@ -268,6 +272,7 @@ public partial class MainForm
             DrawMarqueeOverlay(e.Graphics, _marqueeRect);
         }
         DrawSmartSnipOverlay(e.Graphics);
+        DrawEditTextOverlay(e.Graphics);
         DrawTtsRegionOverlay(e.Graphics, _pageImage);
         DrawReaderSpicesOverlay(e.Graphics, _pageImage, _pageImage.Image);
         DrawAnnotationsOnPageImage(e.Graphics);

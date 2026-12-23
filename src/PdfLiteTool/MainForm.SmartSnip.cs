@@ -30,6 +30,7 @@ public partial class MainForm
 
         if (_highlightMode) ToggleHighlightMode();
         if (_redactMode) ToggleRedactMode();
+        if (_editTextMode) ToggleEditTextMode();
 
         _smartSnipMode = !_smartSnipMode;
         _isDraggingSmartSnip = false;
