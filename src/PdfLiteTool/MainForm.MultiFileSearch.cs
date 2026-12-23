@@ -112,7 +112,16 @@ public partial class MainForm
         }
 
         var searchOpt = recursiveChk.Checked ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-        var files = Directory.GetFiles(folderBox.Text, "*.pdf", searchOpt);
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(folderBox.Text, "*.pdf", searchOpt);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Không đọc được danh sách tệp trong thư mục:\n{ex.Message}", "Tìm kiếm đa file", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
         if (files.Length == 0)
         {
             MessageBox.Show(this, "Không tìm thấy tệp PDF nào trong thư mục đã chọn.", "Tìm kiếm đa file", MessageBoxButtons.OK, MessageBoxIcon.Warning);

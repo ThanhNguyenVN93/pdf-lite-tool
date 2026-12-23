@@ -23,6 +23,21 @@ public partial class MainForm
         public string? Error { get; init; }
     }
 
+    /// <summary>
+    /// Ghép danh sách đường dẫn tệp theo tên file (không phân biệt hoa/thường). Khi quét đệ quy, nếu có
+    /// 2 file trùng tên ở các thư mục con khác nhau thì chỉ giữ file xuất hiện đầu tiên để tránh crash
+    /// do key trùng lặp (thay vì dùng ToDictionary trực tiếp, vốn sẽ ném ngoại lệ trong trường hợp này).
+    /// </summary>
+    private static Dictionary<string, string> BuildFileNameMap(string[] paths)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in paths)
+        {
+            map.TryAdd(Path.GetFileName(p), p);
+        }
+        return map;
+    }
+
     private PdfDocument? TryLoadPdfSilent(string path, out string? error)
     {
         error = null;
@@ -102,10 +117,17 @@ public partial class MainForm
         }
 
         var searchOpt = recursiveChk.Checked ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-        var oldFiles = Directory.GetFiles(oldPathBox.Text, "*.pdf", searchOpt)
-            .ToDictionary(f => Path.GetFileName(f), f => f, StringComparer.OrdinalIgnoreCase);
-        var newFiles = Directory.GetFiles(newPathBox.Text, "*.pdf", searchOpt)
-            .ToDictionary(f => Path.GetFileName(f), f => f, StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> oldFiles, newFiles;
+        try
+        {
+            oldFiles = BuildFileNameMap(Directory.GetFiles(oldPathBox.Text, "*.pdf", searchOpt));
+            newFiles = BuildFileNameMap(Directory.GetFiles(newPathBox.Text, "*.pdf", searchOpt));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Không đọc được danh sách tệp trong thư mục:\n{ex.Message}", "Batch Compare", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         var allNames = oldFiles.Keys.Union(newFiles.Keys, StringComparer.OrdinalIgnoreCase)
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
@@ -150,30 +172,37 @@ public partial class MainForm
                 using (oldDoc)
                 using (newDoc)
                 {
-                    var oldLines = ExtractTaggedLines(oldDoc);
-                    var newLines = ExtractTaggedLines(newDoc);
-                    var diffEntries = ComputeLineDiff(oldLines, newLines);
-                    int added = diffEntries.Count(d => d.Op == DiffOp.Insert);
-                    int deleted = diffEntries.Count(d => d.Op == DiffOp.Delete);
-
-                    double? visualPct = null;
-                    if (wantVisual)
+                    try
                     {
-                        try { visualPct = ComputeFirstPageVisualDiffPct(oldDoc, newDoc); }
-                        catch { /* bỏ qua lỗi render, vẫn giữ kết quả text diff */ }
+                        var oldLines = ExtractTaggedLines(oldDoc);
+                        var newLines = ExtractTaggedLines(newDoc);
+                        var diffEntries = ComputeLineDiff(oldLines, newLines);
+                        int added = diffEntries.Count(d => d.Op == DiffOp.Insert);
+                        int deleted = diffEntries.Count(d => d.Op == DiffOp.Delete);
+
+                        double? visualPct = null;
+                        if (wantVisual)
+                        {
+                            try { visualPct = ComputeFirstPageVisualDiffPct(oldDoc, newDoc); }
+                            catch { /* bỏ qua lỗi render, vẫn giữ kết quả text diff */ }
+                        }
+
+                        string status = added == 0 && deleted == 0 ? "Giống nhau" : "Có khác biệt";
+                        rows.Add(new BatchCompareRow
+                        {
+                            FileName = name,
+                            OldPath = oldP,
+                            NewPath = newP,
+                            Status = status,
+                            Added = added,
+                            Deleted = deleted,
+                            VisualDiffPct = visualPct,
+                        });
                     }
-
-                    string status = added == 0 && deleted == 0 ? "Giống nhau" : "Có khác biệt";
-                    rows.Add(new BatchCompareRow
+                    catch (Exception ex)
                     {
-                        FileName = name,
-                        OldPath = oldP,
-                        NewPath = newP,
-                        Status = status,
-                        Added = added,
-                        Deleted = deleted,
-                        VisualDiffPct = visualPct,
-                    });
+                        rows.Add(new BatchCompareRow { FileName = name, OldPath = oldP, NewPath = newP, Status = "Lỗi so sánh", Error = ex.Message });
+                    }
                 }
             }
         }
