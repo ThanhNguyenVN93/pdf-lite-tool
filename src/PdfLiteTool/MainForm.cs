@@ -216,6 +216,7 @@ public partial class MainForm : Form, IMessageFilter
         }
 
         EnableDragDropEverywhere(this);
+        CheckForUpdatesOnStartupAsync();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
