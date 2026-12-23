@@ -1328,9 +1328,10 @@ public partial class MainForm : Form, IMessageFilter
         _pdfRequiredControls.Add(_redactToolbarBtn);
 
         _editTextToolbarBtn = MakeToolButton("Sửa chữ", "Kéo khoanh vùng chữ cần sửa: tự che vùng cũ và vẽ đè chữ mới (Edit Text)", UiIcons.IconKind.Typewriter);
-        _editTextToolbarBtn.Click += (_, _) => ToggleEditTextMode();
+        _editTextToolbarBtn.Click += (_, _) => RunProFeature("Sửa chữ trực tiếp (Edit Text)", ToggleEditTextMode);
         flow.Controls.Add(_editTextToolbarBtn);
         _pdfRequiredControls.Add(_editTextToolbarBtn);
+        MarkProButton(_editTextToolbarBtn);
 
         _invertToolbarBtn = MakeToolButton("Đảo màu", "Đảo màu trang PDF để đọc ban đêm dịu mắt", UiIcons.IconKind.Contrast);
         _invertToolbarBtn.Click += (_, _) => ToggleInvertPdfColors();
@@ -1346,11 +1347,12 @@ public partial class MainForm : Form, IMessageFilter
                 menu.Items.Add("So sánh 2 tệp PDF cạnh nhau (Split View)...", null, (_, _) => OpenComparePdfDialog());
                 menu.Items.Add("So sánh khác biệt văn bản (Text Diff)...", null, (_, _) => OpenTextDiffCompareDialog());
                 menu.Items.Add("So sánh từng Pixel bằng OpenCV (Visual Diff)...", null, (_, _) => OpenVisualPixelDiffDialog());
-                menu.Items.Add("So sánh hàng loạt nhiều cặp file (Batch Compare)...", null, (_, _) => OpenBatchCompareDialog());
+                menu.Items.Add("So sánh hàng loạt nhiều cặp file (Batch Compare)...", null, (_, _) => RunProFeature("So sánh hàng loạt (Batch Compare)", OpenBatchCompareDialog));
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("Tìm kiếm nâng cao nhiều tệp PDF (Multi-file Search)...", null, (_, _) => OpenMultiFileSearchDialog());
+                menu.Items.Add("Tìm kiếm nâng cao nhiều tệp PDF (Multi-file Search)...", null, (_, _) => RunProFeature("Tìm kiếm đa file (Multi-file Search)", OpenMultiFileSearchDialog));
             });
         flow.Controls.Add(compareBtn);
+        MarkProButton(compareBtn);
 
         var cmdPaletteBtn = MakeToolButton("Tìm lệnh", "Mở bảng tìm & chạy nhanh mọi công cụ (Ctrl+Shift+P)", UiIcons.IconKind.CommandPalette);
         cmdPaletteBtn.Click += (_, _) => OpenCommandPalette();
@@ -1551,11 +1553,11 @@ public partial class MainForm : Form, IMessageFilter
             var customSizeItem = new ToolStripMenuItem("Đổi khổ giấy tùy chỉnh (A3, A5, B5, B4, Legal, mm, %)...") { ToolTipText = "Chuẩn hoá kích thước trang sang A3, A5, B5, B4, Legal, Rộng × Cao (mm) tùy chọn, hoặc co giãn theo tỷ lệ % tuỳ ý." };
             customSizeItem.Click += (_, _) => ResizeToCustomPageSize();
             var sectionPageNumItem = new ToolStripMenuItem("Đánh số trang nâng cao theo Section (La Mã/Ả Rập)...") { ToolTipText = "Khai báo nhiều dải trang với kiểu số (La Mã/Ả Rập) và điểm bắt đầu riêng, vd: i,ii,iii cho mục lục rồi 1,2,3 cho nội dung." };
-            sectionPageNumItem.Click += (_, _) => OpenSectionedPageNumberingDialog();
+            sectionPageNumItem.Click += (_, _) => RunProFeature("Đánh số trang theo Section", OpenSectionedPageNumberingDialog);
             var templateDesignItem = new ToolStripMenuItem("Thiết kế Template trích xuất dữ liệu (vẽ vùng OCR)...") { ToolTipText = "Khoanh vùng cố định trên trang mẫu (Số hoá đơn, Ngày, Tổng tiền...) và lưu thành Template." };
-            templateDesignItem.Click += (_, _) => OpenTemplateFieldDesignerDialog();
+            templateDesignItem.Click += (_, _) => RunProFeature("Thiết kế Template trích xuất", OpenTemplateFieldDesignerDialog);
             var templateApplyItem = new ToolStripMenuItem("Áp dụng Template trích xuất cho hàng loạt file -> Excel...") { ToolTipText = "Chọn Template đã lưu và áp dụng hàng loạt lên các PDF cùng bố cục, xuất kết quả ra Excel." };
-            templateApplyItem.Click += (_, _) => OpenApplyFieldTemplateDialog();
+            templateApplyItem.Click += (_, _) => RunProFeature("Áp dụng Template trích xuất", OpenApplyFieldTemplateDialog);
             var preflightItem = new ToolStripMenuItem("Kiểm tra lỗi trước khi in (Print Preflight)...") { ToolTipText = "Kiểm tra lẫn khổ giấy, nội dung sát mép < 4 mm và trang trắng trước khi in." };
             preflightItem.Click += (_, _) => RunPrintPreflightCheck();
             var batchPrintItem = new ToolStripMenuItem("Hàng đợi In hàng loạt nhiều tệp (Batch Print)...") { ToolTipText = "Chọn nhiều PDF, sắp xếp thứ tự và gửi in tất cả trong 1 lượt." };
@@ -1601,6 +1603,7 @@ public partial class MainForm : Form, IMessageFilter
             });
         });
         flow.Controls.Add(pageProBtn);
+        MarkProButton(pageProBtn);
 
         _ribbonPages.Add(page);
         return page;
@@ -1914,8 +1917,9 @@ public partial class MainForm : Form, IMessageFilter
         flow.Controls.Add(logsBtn);
 
         var auditTrailBtn = MakeToolButton("Nhật ký file", "Xem lịch sử mở/sửa/ký số từng tệp PDF (theo dõi theo nội dung file, kể cả khi đổi tên)", UiIcons.IconKind.Recent);
-        auditTrailBtn.Click += (_, _) => OpenAuditTrailDialog();
+        auditTrailBtn.Click += (_, _) => RunProFeature("Nhật ký thao tác file (Audit Trail)", OpenAuditTrailDialog);
         flow.Controls.Add(auditTrailBtn);
+        MarkProButton(auditTrailBtn);
 
         var cliBtn = MakeToolButton("Lệnh CLI", "Xem hướng dẫn chạy tự động qua dòng lệnh / Task Scheduler", UiIcons.IconKind.CopyText);
         cliBtn.Click += (_, _) => MessageBox.Show(this, CliRunner.GetUsageText(), "CLI Automation", MessageBoxButtons.OK, MessageBoxIcon.Information);
