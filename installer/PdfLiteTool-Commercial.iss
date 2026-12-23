@@ -23,6 +23,9 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+VersionInfoVersion={#MyAppVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} (Commercial) Setup
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
