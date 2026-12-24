@@ -180,7 +180,7 @@
     fetch(WORKER_URL + "/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email }),
+      body: JSON.stringify({ email: email, product: "pdflite" }),
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
