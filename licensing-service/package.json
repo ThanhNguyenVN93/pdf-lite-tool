@@ -1,5 +1,5 @@
 {
-  "name": "pdflite-licensing",
+  "name": "nt-licensing",
   "private": true,
   "scripts": {
     "dev": "wrangler dev",

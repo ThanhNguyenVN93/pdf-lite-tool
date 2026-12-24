@@ -76,13 +76,13 @@ npx wrangler secret put SEPAY_WEBHOOK_SECRET
 npx wrangler deploy
 ```
 
-Wrangler sẽ in ra URL dạng `https://pdflite-licensing.<subdomain>.workers.dev`.
+Wrangler sẽ in ra URL dạng `https://nt-licensing.<subdomain>.workers.dev`.
 Copy URL này.
 
 ### 5. Cấu hình webhook trên SePay
 
 Vào dashboard SePay → Cấu hình Webhook:
-- URL: `https://pdflite-licensing.<subdomain>.workers.dev/api/sepay-webhook`
+- URL: `https://nt-licensing.<subdomain>.workers.dev/api/sepay-webhook`
 - Header xác thực: `Authorization: Apikey <giá trị bạn đã đặt ở SEPAY_WEBHOOK_SECRET>`
 - Tài khoản nhận: VietinBank, số TK `0397474464` (đã khớp với `wrangler.toml`)
 
