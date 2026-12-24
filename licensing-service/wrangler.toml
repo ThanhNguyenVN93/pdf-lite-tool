@@ -9,7 +9,7 @@ BANK_BIN = "970415"               # VietinBank
 BANK_ACCOUNT_NO = "106879819238"
 BANK_ACCOUNT_NAME = "NGUYEN MINH THANH"
 RESEND_FROM_EMAIL = "pro@nguyenthanhdev.com"
-ALLOWED_ORIGIN = "https://nguyenthanhdev.com"
+ALLOWED_ORIGIN = "https://nguyenthanhdev.com,https://pdflite-mua-pro.pages.dev"
 # Public key khớp với PublicKeyXml trong LicenseManager.cs — không nhạy cảm, dùng để Worker
 # tự xác thực chữ ký license khi giới hạn số thiết bị kích hoạt (/api/activate).
 PUBLIC_KEY_PEM = """

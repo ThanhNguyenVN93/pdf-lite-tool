@@ -286,8 +286,19 @@ async function handleActivate(request, env) {
   return json({ ok: true, customer: verified.payload.Customer }, 200, env);
 }
 
+// ALLOWED_ORIGIN can hold a comma-separated list (e.g. during the temporary
+// landing-page mirror while the main domain is down); reflect whichever of
+// those matches the caller's Origin, falling back to the first entry.
+function resolveEnvForRequest(request, env) {
+  const allowed = (env.ALLOWED_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const origin = request.headers.get("Origin") || "";
+  const resolvedOrigin = allowed.includes(origin) ? origin : allowed[0] || "";
+  return { ...env, ALLOWED_ORIGIN: resolvedOrigin };
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv) {
+    const env = resolveEnvForRequest(request, rawEnv);
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
