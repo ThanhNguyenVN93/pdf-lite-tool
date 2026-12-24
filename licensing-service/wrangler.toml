@@ -2,26 +2,29 @@ name = "pdflite-licensing"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
-# Giá bán 1 license PRO (VND), loại vĩnh viễn (LIFETIME)
 [vars]
-PRICE_VND = 199000
 BANK_BIN = "970415"               # VietinBank
 BANK_ACCOUNT_NO = "106879819238"
 BANK_ACCOUNT_NAME = "NGUYEN MINH THANH"
 RESEND_FROM_EMAIL = "pro@nguyenthanhdev.com"
-ALLOWED_ORIGIN = "https://nguyenthanhdev.com"
-# Public key khớp với PublicKeyXml trong LicenseManager.cs — không nhạy cảm, dùng để Worker
-# tự xác thực chữ ký license khi giới hạn số thiết bị kích hoạt (/api/activate).
-PUBLIC_KEY_PEM = """
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAypNimuLLpY+YbNYKtYd0
-SKVQ5V9Vvq/IyGE1ickHCT4uPSG4vjjIvRElzJnC+kBJMbhlo6udFF89VoFFaYgl
-Bjp4j93IcXI22qs4UoAPVgEUOjAYr2vpa4Ur0skRCx25IX0pb5AsHCTRsFfqK/H6
-WCgiOCsPr/FsufVEkzw65kh2rvpE7Re4pheA9RbL+SQc65Q+eboYyd9KftpLp2Ae
-KKt8Iq3TjKEZohh0cTzaLGjsLY7wps6ahFnzDkGT74//yRgrWn1dotQNWjCSwKbM
-/Jp+1eCdxjXOwM7852I6d/qhZIPBqxq0yrGl6/dUf9ZIQXtUYZDIR6UpcxIRjqRg
-qQIDAQAB
------END PUBLIC KEY-----
+ALLOWED_ORIGIN = "https://nguyenthanhdev.com,https://pdflite-mua-pro.pages.dev"
+
+# Một Worker/licensing-service dùng chung cho nhiều sản phẩm. Thêm sản phẩm mới:
+#   1. Thêm 1 entry vào PRODUCTS_JSON bên dưới (key là productId, dùng trong request
+#      { "product": "<productId>" }; bỏ qua "product" sẽ mặc định "pdflite" để các
+#      trang/app cũ chưa cập nhật vẫn chạy được).
+#   2. "publicKeyPem" không nhạy cảm (dùng để Worker tự xác thực chữ ký ở /api/activate).
+#   3. Set secret private key tương ứng bằng: wrangler secret put <PRODUCTID_IN_HOA>_PRIVATE_KEY_PEM
+#      (ví dụ "pdflite" -> PDFLITE_PRIVATE_KEY_PEM, đã set sẵn).
+PRODUCTS_JSON = """
+{
+  "pdflite": {
+    "name": "PDF-lite Tool PRO",
+    "priceVnd": 199000,
+    "keyPrefix": "PDFLITE-PRO-",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAypNimuLLpY+YbNYKtYd0\\nSKVQ5V9Vvq/IyGE1ickHCT4uPSG4vjjIvRElzJnC+kBJMbhlo6udFF89VoFFaYgl\\nBjp4j93IcXI22qs4UoAPVgEUOjAYr2vpa4Ur0skRCx25IX0pb5AsHCTRsFfqK/H6\\nWCgiOCsPr/FsufVEkzw65kh2rvpE7Re4pheA9RbL+SQc65Q+eboYyd9KftpLp2Ae\\nKKt8Iq3TjKEZohh0cTzaLGjsLY7wps6ahFnzDkGT74//yRgrWn1dotQNWjCSwKbM\\n/Jp+1eCdxjXOwM7852I6d/qhZIPBqxq0yrGl6/dUf9ZIQXtUYZDIR6UpcxIRjqRg\\nqQIDAQAB\\n-----END PUBLIC KEY-----"
+  }
+}
 """
 
 # Tạo KV namespace rồi dán id vào đây:
@@ -31,6 +34,7 @@ binding = "ORDERS_KV"
 id = "16a176f7355e4d04903f379533f2b9c4"
 
 # Secrets (KHÔNG khai báo giá trị ở đây — set bằng lệnh `wrangler secret put <TÊN>`):
-#   PDFLITE_PRIVATE_KEY_PEM   - private key ký license (file pdflite_private_key_pkcs8.pem)
+#   PDFLITE_PRIVATE_KEY_PEM   - private key ký license của sản phẩm "pdflite" (file pdflite_private_key_pkcs8.pem)
+#   <PRODUCTID>_PRIVATE_KEY_PEM - private key ký license của mỗi sản phẩm mới thêm vào PRODUCTS_JSON
 #   RESEND_API_KEY            - API key của Resend
 #   SEPAY_WEBHOOK_SECRET      - secret tự đặt trong SePay dashboard, Worker sẽ đối chiếu header Authorization

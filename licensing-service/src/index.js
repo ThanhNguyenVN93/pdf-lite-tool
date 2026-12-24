@@ -20,9 +20,27 @@ function json(data, status, env) {
   });
 }
 
+const DEFAULT_PRODUCT_ID = "pdflite";
+
+function getProducts(env) {
+  return JSON.parse(env.PRODUCTS_JSON);
+}
+
+function getProduct(env, productId) {
+  const products = getProducts(env);
+  return products[productId] || null;
+}
+
+function privateKeySecretName(productId) {
+  return `${productId.toUpperCase()}_PRIVATE_KEY_PEM`;
+}
+
+// "ORD" prefix is just the order-code scheme shared by every product (matched
+// back out of the bank-transfer content in handleSepayWebhook); it's unrelated
+// to a product's own license-key prefix (e.g. "PDFLITE-PRO-").
 function makeOrderId() {
   const rand = crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
-  return `PDF${rand}`;
+  return `ORD${rand}`;
 }
 
 function bytesToBase64(bytes) {
@@ -74,18 +92,27 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
-// Verifies a PDFLITE-PRO-... key's signature against the app's public key.
+// Verifies a <PREFIX>-... key's signature against the matching product's public key.
+// The product is identified by which configured keyPrefix the key starts with, so
+// callers (older app builds included) don't need to pass a separate productId.
 // Mirrors LicenseManager.VerifyKeyString on the C# side (signature + expiry only;
 // device-limit enforcement lives only here on the server).
 async function verifyLicenseKey(keyString, env) {
-  const cleaned = keyString.trim().replace(/^PDFLITE-PRO-/i, "");
+  const trimmed = keyString.trim();
+  const products = getProducts(env);
+  const match = Object.values(products).find((p) =>
+    trimmed.toUpperCase().startsWith(p.keyPrefix.toUpperCase()),
+  );
+  if (!match) return { ok: false, error: "Không nhận diện được loại license key này" };
+
+  const cleaned = trimmed.slice(match.keyPrefix.length);
   const parts = cleaned.split(".");
   if (parts.length !== 2) return { ok: false, error: "Định dạng key không hợp lệ" };
 
   const payloadBytes = base64ToBytes(parts[0]);
   const sigBytes = base64ToBytes(parts[1]);
 
-  const pubKey = await importPublicKey(env.PUBLIC_KEY_PEM);
+  const pubKey = await importPublicKey(match.publicKeyPem);
   const valid = await crypto.subtle.verify(
     { name: "RSASSA-PKCS1-v1_5" },
     pubKey,
@@ -120,7 +147,7 @@ function safeCustomerName(raw) {
   return raw.replace(/[^\x20-\x7E]/g, "").slice(0, 120).trim() || "Khach hang";
 }
 
-async function generateLicenseKey(customer, env) {
+async function generateLicenseKey(customer, env, productId, product) {
   const payload = {
     Customer: safeCustomerName(customer),
     IssuedAt: new Date().toISOString().slice(0, 10),
@@ -129,18 +156,18 @@ async function generateLicenseKey(customer, env) {
   const json = JSON.stringify(payload);
   const payloadBytes = new TextEncoder().encode(json);
 
-  const key = await importPrivateKey(env.PDFLITE_PRIVATE_KEY_PEM);
+  const key = await importPrivateKey(env[privateKeySecretName(productId)]);
   const sigBuffer = await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, key, payloadBytes);
 
-  return `PDFLITE-PRO-${bytesToBase64(payloadBytes)}.${bytesToBase64(new Uint8Array(sigBuffer))}`;
+  return `${product.keyPrefix}${bytesToBase64(payloadBytes)}.${bytesToBase64(new Uint8Array(sigBuffer))}`;
 }
 
-async function sendLicenseEmail(toEmail, licenseKey, env) {
+async function sendLicenseEmail(toEmail, licenseKey, env, product) {
   const html = `
-    <p>Cảm ơn bạn đã mua <b>PDF-lite Tool PRO</b> (vĩnh viễn)!</p>
+    <p>Cảm ơn bạn đã mua <b>${product.name}</b> (vĩnh viễn)!</p>
     <p>License Key của bạn:</p>
     <pre style="background:#f4f4f4;padding:12px;border-radius:6px;white-space:pre-wrap;word-break:break-all;">${licenseKey}</pre>
-    <p>Cách kích hoạt: mở PDF-lite Tool → bấm vào bất kỳ tính năng PRO nào → dán key vào ô "Nhập License Key" → bấm "Kích hoạt PRO".</p>
+    <p>Cách kích hoạt: mở ứng dụng → bấm vào bất kỳ tính năng PRO nào → dán key vào ô "Nhập License Key" → bấm "Kích hoạt PRO".</p>
     <p>Giữ email này để dùng lại key khi cần cài lại máy.</p>
   `;
   const res = await fetch("https://api.resend.com/emails", {
@@ -152,7 +179,7 @@ async function sendLicenseEmail(toEmail, licenseKey, env) {
     body: JSON.stringify({
       from: env.RESEND_FROM_EMAIL,
       to: toEmail,
-      subject: "License Key PDF-lite Tool PRO của bạn",
+      subject: `License Key ${product.name} của bạn`,
       html,
     }),
   });
@@ -184,9 +211,15 @@ async function handleCreateOrder(request, env) {
     return json({ error: "Email không hợp lệ" }, 400, env);
   }
 
+  const productId = (body.product || DEFAULT_PRODUCT_ID).trim();
+  const product = getProduct(env, productId);
+  if (!product) {
+    return json({ error: "Sản phẩm không hợp lệ" }, 400, env);
+  }
+
   const orderId = makeOrderId();
-  const amount = Number(env.PRICE_VND);
-  const order = { email, amount, status: "pending", createdAt: new Date().toISOString() };
+  const amount = Number(product.priceVnd);
+  const order = { email, product: productId, amount, status: "pending", createdAt: new Date().toISOString() };
 
   // Pending orders expire after 24h if never paid, to keep KV tidy.
   await env.ORDERS_KV.put(`order:${orderId}`, JSON.stringify(order), { expirationTtl: 86400 });
@@ -218,7 +251,9 @@ async function handleSepayWebhook(request, env) {
   if (body.transferType !== "in") return json({ ok: true, skipped: "not an inbound transfer" }, 200, env);
 
   const content = `${body.content || ""} ${body.description || ""}`.toUpperCase();
-  const match = content.match(/PDF[0-9A-F]{6}/);
+  // Accept both the new "ORD" order-code prefix and the old "PDF" one, so any
+  // order already in flight when this deployed still gets matched correctly.
+  const match = content.match(/(?:ORD|PDF)[0-9A-F]{6}/);
   if (!match) return json({ ok: true, skipped: "no order code found" }, 200, env);
 
   const orderId = match[0];
@@ -233,7 +268,12 @@ async function handleSepayWebhook(request, env) {
     return json({ ok: true, skipped: "amount too low", expected: order.amount, got: transferAmount }, 200, env);
   }
 
-  const licenseKey = await generateLicenseKey(order.email, env);
+  // Orders created before multi-product support have no "product" field.
+  const productId = order.product || DEFAULT_PRODUCT_ID;
+  const product = getProduct(env, productId);
+  if (!product) return json({ ok: false, error: `Unknown product "${productId}" on order` }, 500, env);
+
+  const licenseKey = await generateLicenseKey(order.email, env, productId, product);
   order.status = "completed";
   order.licenseKey = licenseKey;
   order.completedAt = new Date().toISOString();
@@ -241,7 +281,7 @@ async function handleSepayWebhook(request, env) {
   // No TTL now: keep the completed order (and its key) around for support/lookups.
   await env.ORDERS_KV.put(`order:${orderId}`, JSON.stringify(order));
 
-  await sendLicenseEmail(order.email, licenseKey, env);
+  await sendLicenseEmail(order.email, licenseKey, env, product);
 
   return json({ ok: true, orderId }, 200, env);
 }
@@ -286,8 +326,19 @@ async function handleActivate(request, env) {
   return json({ ok: true, customer: verified.payload.Customer }, 200, env);
 }
 
+// ALLOWED_ORIGIN can hold a comma-separated list (e.g. during the temporary
+// landing-page mirror while the main domain is down); reflect whichever of
+// those matches the caller's Origin, falling back to the first entry.
+function resolveEnvForRequest(request, env) {
+  const allowed = (env.ALLOWED_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const origin = request.headers.get("Origin") || "";
+  const resolvedOrigin = allowed.includes(origin) ? origin : allowed[0] || "";
+  return { ...env, ALLOWED_ORIGIN: resolvedOrigin };
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv) {
+    const env = resolveEnvForRequest(request, rawEnv);
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {

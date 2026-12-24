@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,6 +9,7 @@ namespace PdfLiteTool;
 internal static class LicenseManager
 {
     private const string ActivateUrl = "https://pdflite-licensing.pdflite.workers.dev/api/activate";
+    private const string BuyProUrl = "https://pdflite-mua-pro.pages.dev";
 
     private const string PublicKeyXml =
         "<RSAKeyValue><Modulus>ypNimuLLpY+YbNYKtYd0SKVQ5V9Vvq/IyGE1ickHCT4uPSG4vjjIvRElzJnC+kBJMbhlo6udFF89VoFFaYglBjp4j93IcXI22qs4UoAPVgEUOjAYr2vpa4Ur0skRCx25IX0pb5AsHCTRsFfqK/H6WCgiOCsPr/FsufVEkzw65kh2rvpE7Re4pheA9RbL+SQc65Q+eboYyd9KftpLp2AeKKt8Iq3TjKEZohh0cTzaLGjsLY7wps6ahFnzDkGT74//yRgrWn1dotQNWjCSwKbM/Jp+1eCdxjXOwM7852I6d/qhZIPBqxq0yrGl6/dUf9ZIQXtUYZDIR6UpcxIRjqRgqQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
@@ -255,6 +257,12 @@ internal static class LicenseManager
         var btns = new FlowLayoutPanel { Width = 485, Height = 40, FlowDirection = FlowDirection.RightToLeft };
         var cancelBtn = new Button { Text = "Để sau", DialogResult = DialogResult.Cancel, Width = 90, Height = 32 };
         var activateBtn = new Button { Text = "Kích hoạt PRO", Width = 135, Height = 32 };
+        var buyBtn = new Button { Text = "🛒 Mua PRO ngay", Width = 135, Height = 32 };
+        buyBtn.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(BuyProUrl) { UseShellExecute = true }); }
+            catch { /* không có trình duyệt mặc định hoặc bị chặn — bỏ qua */ }
+        };
 
         bool activated = false;
         activateBtn.Click += async (_, _) =>
@@ -283,7 +291,7 @@ internal static class LicenseManager
             }
         };
 
-        btns.Controls.AddRange(new Control[] { cancelBtn, activateBtn });
+        btns.Controls.AddRange(new Control[] { cancelBtn, activateBtn, buyBtn });
         layout.Controls.AddRange(new Control[] { keyBox, btns });
         dlg.Controls.Add(layout);
         dlg.CancelButton = cancelBtn;
