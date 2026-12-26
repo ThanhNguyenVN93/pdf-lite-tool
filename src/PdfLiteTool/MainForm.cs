@@ -209,7 +209,13 @@ public partial class MainForm : Form, IMessageFilter
 
         if (!string.IsNullOrEmpty(_startupFilePath) && File.Exists(_startupFilePath))
         {
-            OpenSupportedFiles(new[] { _startupFilePath });
+            // Trì hoãn qua BeginInvoke: tại đây handle/SynchronizationContext của WinForms
+            // có thể chưa được cài đặt (vòng lặp message loop chưa chạy), khiến các converter
+            // dùng async/await (EPUB) resume sai thread sau await và lỗi "Controls created on
+            // one thread cannot be parented to a control on a different thread".
+            string startupPath = _startupFilePath;
+            _ = Handle; // ép tạo handle ngay để BeginInvoke dùng được (cũng cài đặt SynchronizationContext)
+            BeginInvoke(new Action(() => OpenSupportedFiles(new[] { startupPath })));
         }
         else
         {
@@ -769,6 +775,7 @@ public partial class MainForm : Form, IMessageFilter
     private static readonly string[] SupportedOfficeExts = { ".docx", ".doc", ".rtf", ".xlsx", ".xls", ".pptx", ".ppt" };
     private static readonly string[] SupportedMobiExts = { ".mobi", ".prc", ".azw" };
     private static readonly string[] SupportedCbzCbrExts = { ".cbz", ".cbr" };
+    private static readonly string[] SupportedEpubExts = { ".epub" };
 
     private static bool IsSupportedOpenFile(string path)
     {
@@ -778,7 +785,8 @@ public partial class MainForm : Form, IMessageFilter
             || SupportedTextExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
             || SupportedOfficeExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
             || SupportedMobiExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
-            || SupportedCbzCbrExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
+            || SupportedCbzCbrExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
+            || SupportedEpubExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
     }
 
     public void HandleExternalActivation(string? payload)
@@ -2499,7 +2507,7 @@ public partial class MainForm : Form, IMessageFilter
         };
         _emptySubtitleLabel = new Label
         {
-            Text = "Kéo thả tệp PDF, Ảnh, Văn bản, MOBI hoặc CBZ/CBR vào cửa sổ hoặc chọn thao tác bên dưới.",
+            Text = "Kéo thả tệp PDF, Ảnh, Văn bản, MOBI, CBZ/CBR hoặc EPUB vào cửa sổ hoặc chọn thao tác bên dưới.",
             AutoSize = false,
             Size = new Size(340, 34),
             Location = new Point(20, 124),
@@ -3186,8 +3194,8 @@ public partial class MainForm : Form, IMessageFilter
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "Tệp hỗ trợ (PDF, Office, Ảnh, Văn bản, MOBI, CBZ/CBR)|*.pdf;*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt;*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif;*.txt;*.md;*.log;*.csv;*.mobi;*.prc;*.azw;*.cbz;*.cbr|Tệp PDF (*.pdf)|*.pdf|Office (Word/Excel/PowerPoint)|*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt|Tệp ảnh (*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif|Văn bản (*.txt;*.md;*.log;*.csv)|*.txt;*.md;*.log;*.csv|Sách/Truyện MOBI (*.mobi;*.prc;*.azw)|*.mobi;*.prc;*.azw|Truyện tranh CBZ/CBR (*.cbz;*.cbr)|*.cbz;*.cbr|Tất cả tệp (*.*)|*.*",
-            Title = "Mở tệp (PDF, Office, Ảnh, Văn bản, MOBI hoặc CBZ/CBR)",
+            Filter = "Tệp hỗ trợ (PDF, Office, Ảnh, Văn bản, MOBI, CBZ/CBR, EPUB)|*.pdf;*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt;*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif;*.txt;*.md;*.log;*.csv;*.mobi;*.prc;*.azw;*.cbz;*.cbr;*.epub|Tệp PDF (*.pdf)|*.pdf|Office (Word/Excel/PowerPoint)|*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt|Tệp ảnh (*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif|Văn bản (*.txt;*.md;*.log;*.csv)|*.txt;*.md;*.log;*.csv|Sách/Truyện MOBI (*.mobi;*.prc;*.azw)|*.mobi;*.prc;*.azw|Truyện tranh CBZ/CBR (*.cbz;*.cbr)|*.cbz;*.cbr|Sách EPUB (*.epub)|*.epub|Tất cả tệp (*.*)|*.*",
+            Title = "Mở tệp (PDF, Office, Ảnh, Văn bản, MOBI, CBZ/CBR hoặc EPUB)",
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.FileNames.Length == 0) return;
@@ -3220,6 +3228,14 @@ public partial class MainForm : Form, IMessageFilter
             return;
         }
 
+        var epubFiles = files.Where(f => SupportedEpubExts.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (epubFiles.Length > 0)
+        {
+            AppLogger.Info("OpenFile", $"Mở EPUB: {epubFiles[0]}");
+            OpenEpubFile(epubFiles[0]);
+            return;
+        }
+
         var officeFiles = files.Where(f => SupportedOfficeExts.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase))).ToArray();
         if (officeFiles.Length > 0)
         {
@@ -3247,7 +3263,7 @@ public partial class MainForm : Form, IMessageFilter
         AppLogger.Warn("OpenFile", $"Định dạng chưa được hỗ trợ: {string.Join(", ", files)}");
         MessageBox.Show(
             this,
-            "Định dạng tệp này chưa được hỗ trợ.\nApp hỗ trợ: PDF, Word (.docx), Ảnh (JPG/PNG/BMP/TIF/GIF), Văn bản (TXT/MD/LOG/CSV), MOBI (.mobi/.prc/.azw) và CBZ/CBR.",
+            "Định dạng tệp này chưa được hỗ trợ.\nApp hỗ trợ: PDF, Word (.docx), Ảnh (JPG/PNG/BMP/TIF/GIF), Văn bản (TXT/MD/LOG/CSV), MOBI (.mobi/.prc/.azw), CBZ/CBR và EPUB.",
             "Mở tệp",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
