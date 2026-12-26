@@ -116,6 +116,8 @@ public partial class MainForm : Form, IMessageFilter
         public readonly Dictionary<int, string> OcrTextCache = new();
         public List<PdfAnnotationItem> Annotations = new();
         public AnnotationCommandManager AnnotCmd = new();
+        public FileSystemWatcher? Watcher;
+        public System.Windows.Forms.Timer? ReloadDebounceTimer;
         public string DisplayName => Path.GetFileName(FilePath);
     }
 
@@ -188,7 +190,11 @@ public partial class MainForm : Form, IMessageFilter
             StopTts();
             _ttsEngine.Dispose();
             _toolTip.Dispose();
-            foreach (var tab in _tabs) tab.Document.Dispose();
+            foreach (var tab in _tabs)
+            {
+                DetachFileWatcher(tab);
+                tab.Document.Dispose();
+            }
         };
 
         Application.AddMessageFilter(this);
@@ -715,6 +721,7 @@ public partial class MainForm : Form, IMessageFilter
         {
             AnnotationDraftStore.SaveDraft(_tabs[index].FilePath, _tabs[index].Annotations);
         }
+        DetachFileWatcher(_tabs[index]);
         _tabs[index].Document.Dispose();
         _tabs.RemoveAt(index);
 
@@ -3309,6 +3316,7 @@ public partial class MainForm : Form, IMessageFilter
             };
             _tabs.Add(tab);
             _activeTabIndex = _tabs.Count - 1;
+            AttachFileWatcher(tab);
 
             _document = tab.Document;
             _filePath = tab.FilePath;
@@ -3355,11 +3363,20 @@ public partial class MainForm : Form, IMessageFilter
         }
     }
 
+    /// <summary>
+    /// Mở file PDF ở chế độ chia sẻ đọc/ghi/xóa (FileShare.ReadWrite | Delete) thay vì khóa độc
+    /// quyền — giống cách SumatraPDF mở file, để công cụ khác (LaTeX, script xuất PDF...) vẫn
+    /// ghi đè/xóa được file này trong lúc đang mở xem. PdfDocument sở hữu stream và tự đóng khi
+    /// Dispose().
+    /// </summary>
+    private static FileStream OpenPdfSharedStream(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
     private PdfDocument? LoadPdfWithPasswordRetry(string path)
     {
         try
         {
-            return PdfDocument.Load(path);
+            return PdfDocument.Load(OpenPdfSharedStream(path));
         }
         catch (PdfException ex) when (ex.Error == PdfError.PasswordProtected)
         {
@@ -3371,7 +3388,7 @@ public partial class MainForm : Form, IMessageFilter
 
                 try
                 {
-                    return PdfDocument.Load(path, password);
+                    return PdfDocument.Load(OpenPdfSharedStream(path), password);
                 }
                 catch (PdfException retryEx) when (retryEx.Error == PdfError.PasswordProtected)
                 {
