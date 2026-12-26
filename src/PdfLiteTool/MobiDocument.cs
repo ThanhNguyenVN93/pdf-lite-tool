@@ -20,12 +20,13 @@ public sealed class MobiDocument
     public ushort EncryptionType { get; }
     public uint TextEncoding { get; }
     public long FirstImageIndex { get; }
+    public string? Title { get; }
 
     private const uint NullIndex = 0xFFFFFFFF;
 
     private MobiDocument(string path, int[] recordOffsets, long fileLength,
         ushort compression, uint textLength, ushort textRecordCount, ushort encryptionType,
-        uint textEncoding, long firstImageIndex)
+        uint textEncoding, long firstImageIndex, string? title)
     {
         _path = path;
         _recordOffsets = recordOffsets;
@@ -59,7 +60,9 @@ public sealed class MobiDocument
         int record0Len = (int)(((numRecords > 1 ? offsets[1] : fileLength) - offsets[0]));
         if (record0Len <= 16) throw new InvalidDataException("Record 0 của MOBI quá nhỏ, tệp có thể hỏng.");
 
-        var record0 = new byte[Math.Min(record0Len, 8192)];
+        // Đọc trọn record0 (không cắt ở 8KB như trước) vì tên sách đầy đủ (full name)
+        // thường nằm sau phần EXTH metadata, có thể vượt quá 8KB với sách nhiều metadata.
+        var record0 = new byte[record0Len];
         fs.Seek(offsets[0], SeekOrigin.Begin);
         ReadExact(fs, record0, 0, record0.Length);
 
@@ -70,14 +73,29 @@ public sealed class MobiDocument
 
         uint textEncoding = 1252;
         long firstImageIndex = NullIndex;
+        string? title = null;
         if (record0.Length >= 20 && Encoding.ASCII.GetString(record0, 16, 4) == "MOBI")
         {
             if (record0.Length >= 32) textEncoding = ReadU32(record0, 28);
             if (record0.Length >= 112) firstImageIndex = ReadU32(record0, 108);
+            if (record0.Length >= 92)
+            {
+                uint nameOffset = ReadU32(record0, 84);
+                uint nameLength = ReadU32(record0, 88);
+                if (nameOffset + nameLength <= record0.Length && nameLength > 0 && nameLength < 1024)
+                {
+                    try
+                    {
+                        Encoding titleEnc = textEncoding == 65001 ? Encoding.UTF8 : Encoding.GetEncoding((int)textEncoding);
+                        title = titleEnc.GetString(record0, (int)nameOffset, (int)nameLength).Trim();
+                    }
+                    catch { /* bỏ qua, dùng tên tệp làm tiêu đề */ }
+                }
+            }
         }
 
         return new MobiDocument(path, offsets, fileLength, compression, textLength, textRecordCount,
-            encryptionType, textEncoding, firstImageIndex);
+            encryptionType, textEncoding, firstImageIndex, title);
     }
 
     private byte[] ReadRecord(FileStream fs, int index)
@@ -148,6 +166,60 @@ public sealed class MobiDocument
         text = Regex.Replace(text, "[ \\t]+", " ");
         text = Regex.Replace(text, "\\n{3,}", "\n\n");
         return text.Trim();
+    }
+
+    /// <summary>
+    /// Trích HTML gốc (giữ định dạng/thẻ) để render native trong WebView2, khác với
+    /// <see cref="ExtractPlainText"/> vốn bỏ hết thẻ để dàn vào PDF. Ảnh được nhúng thẳng
+    /// vào thẻ &lt;img&gt; dạng data URI (thay cho thuộc tính recindex riêng của Mobipocket)
+    /// để trang tự chứa, không cần phục vụ ảnh rời qua virtual host.
+    /// </summary>
+    public string? ExtractHtmlWithImages()
+    {
+        if (Compression != 1 && Compression != 2) return null; // HUFF/CDIC chưa hỗ trợ
+        if (EncryptionType != 0) return null;
+        if (TextRecordCount == 0) return null;
+
+        using var fs = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var raw = new List<byte>((int)Math.Min(TextLength + 4096, int.MaxValue / 2));
+        for (int i = 1; i <= TextRecordCount && i < NumRecords; i++)
+        {
+            var rec = ReadRecord(fs, i);
+            raw.AddRange(Compression == 2 ? DecompressPalmDoc(rec) : rec);
+        }
+
+        int take = (int)Math.Min(TextLength, raw.Count);
+        var bytes = raw.GetRange(0, take).ToArray();
+
+        Encoding enc;
+        try { enc = TextEncoding == 65001 ? Encoding.UTF8 : Encoding.GetEncoding((int)TextEncoding); }
+        catch { enc = Encoding.UTF8; }
+        string html = enc.GetString(bytes);
+
+        html = Regex.Replace(html, "<img([^>]*?)recindex\\s*=\\s*\"(\\d+)\"([^>]*)>", m =>
+        {
+            if (!int.TryParse(m.Groups[2].Value, out int recIdx)) return m.Value;
+            if (FirstImageIndex == NullIndex) return m.Value;
+            long imgRecordIndex = FirstImageIndex + (recIdx - 1);
+            if (imgRecordIndex < 0 || imgRecordIndex >= NumRecords) return m.Value;
+            byte[] data;
+            try { data = ReadRecord(fs, (int)imgRecordIndex); } catch { return m.Value; }
+            if (!LooksLikeImage(data)) return m.Value;
+            string mime = GuessImageMime(data);
+            string b64 = Convert.ToBase64String(data);
+            return $"<img{m.Groups[1].Value}src=\"data:{mime};base64,{b64}\"{m.Groups[3].Value}>";
+        }, RegexOptions.IgnoreCase);
+
+        return html;
+    }
+
+    private static string GuessImageMime(byte[] data)
+    {
+        if (data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) return "image/jpeg";
+        if (data.Length >= 4 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47) return "image/png";
+        if (data.Length >= 4 && data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x38) return "image/gif";
+        if (data.Length >= 2 && data[0] == 0x42 && data[1] == 0x4D) return "image/bmp";
+        return "application/octet-stream";
     }
 
     private static byte[] DecompressPalmDoc(byte[] input)

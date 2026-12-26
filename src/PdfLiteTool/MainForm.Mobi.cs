@@ -3,9 +3,27 @@ namespace PdfLiteTool;
 public partial class MainForm
 {
     /// <summary>
+    /// Mở MOBI "native" (đọc thẳng HTML gốc của PalmDOC/MOBI6, ảnh nhúng base64, qua
+    /// WebView2, không qua PDF). Nếu không mở được (HUFF/CDIC, KF8/AZW3 thuần, DRM) thì
+    /// hỏi người dùng có muốn quay lại <see cref="OpenMobiFile"/> (chuyển sang PDF) hay không.
+    /// </summary>
+    private void OpenMobiNative(string mobiPath)
+    {
+        if (!File.Exists(mobiPath))
+        {
+            MessageBox.Show(this, $"Không tìm thấy tệp:\n{mobiPath}", "Mở MOBI", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var win = new ReaderWindow(mobiPath, isEpub: false);
+        win.FallbackToPdfRequested += OpenMobiFile;
+        win.Show(this);
+    }
+
+    /// <summary>
     /// Mở MOBI bằng cách chuyển sang PDF tạm (ảnh → trang PDF 1-1, hoặc chữ → PDF dàn trang)
     /// rồi tái dùng toàn bộ bộ máy xem PDF sẵn có. Kết quả convert được cache theo
     /// kích thước + thời gian sửa đổi của file gốc để mở lại không phải xử lý lại từ đầu.
+    /// Dùng làm phương án dự phòng khi <see cref="OpenMobiNative"/> không mở trực tiếp được.
     /// </summary>
     private void OpenMobiFile(string mobiPath)
     {

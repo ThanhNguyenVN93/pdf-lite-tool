@@ -3,9 +3,27 @@ namespace PdfLiteTool;
 public partial class MainForm
 {
     /// <summary>
+    /// Mở EPUB "native" (reflow thật qua epub.js trong WebView2, không qua PDF).
+    /// Nếu không mở được thì hỏi người dùng có muốn quay lại <see cref="OpenEpubFile"/>
+    /// (chuyển sang PDF như trước đây) hay không.
+    /// </summary>
+    private void OpenEpubNative(string epubPath)
+    {
+        if (!File.Exists(epubPath))
+        {
+            MessageBox.Show(this, $"Không tìm thấy tệp:\n{epubPath}", "Mở EPUB", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var win = new ReaderWindow(epubPath, isEpub: true);
+        win.FallbackToPdfRequested += OpenEpubFile;
+        win.Show(this);
+    }
+
+    /// <summary>
     /// Mở EPUB bằng cách in từng chương (qua WebView2) ra PDF rồi gộp lại, tái dùng
     /// toàn bộ bộ máy xem PDF sẵn có. Cache theo kích thước + thời gian sửa đổi của
-    /// file gốc, giống cách MOBI/CBZ/CBR đã làm.
+    /// file gốc, giống cách MOBI/CBZ/CBR đã làm. Dùng làm phương án dự phòng khi
+    /// <see cref="OpenEpubNative"/> không mở trực tiếp được.
     /// </summary>
     private async void OpenEpubFile(string epubPath)
     {

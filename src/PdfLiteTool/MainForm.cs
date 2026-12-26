@@ -3219,7 +3219,7 @@ public partial class MainForm : Form, IMessageFilter
         if (mobiFiles.Length > 0)
         {
             AppLogger.Info("OpenFile", $"Mở MOBI: {mobiFiles[0]}");
-            OpenMobiFile(mobiFiles[0]);
+            OpenMobiNative(mobiFiles[0]);
             return;
         }
 
@@ -3235,7 +3235,7 @@ public partial class MainForm : Form, IMessageFilter
         if (epubFiles.Length > 0)
         {
             AppLogger.Info("OpenFile", $"Mở EPUB: {epubFiles[0]}");
-            OpenEpubFile(epubFiles[0]);
+            OpenEpubNative(epubFiles[0]);
             return;
         }
 
