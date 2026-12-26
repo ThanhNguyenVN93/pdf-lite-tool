@@ -25,16 +25,16 @@ static class Program
         }
 
         using var instanceMutex = new Mutex(true, MutexName, out bool createdNew);
-        string? startupPath = args.Length > 0 ? args[0] : null;
+        var (startupPath, startupPage) = ParseOpenArgs(args);
 
         if (!createdNew)
         {
-            NotifyExistingInstance(startupPath);
+            NotifyExistingInstance(startupPath, startupPage);
             return;
         }
 
         ApplicationConfiguration.Initialize();
-        var mainForm = new MainForm(startupPath);
+        var mainForm = new MainForm(startupPath, startupPage);
         using var cts = new CancellationTokenSource();
         StartSingleInstanceListener(mainForm, cts.Token);
 
@@ -42,7 +42,33 @@ static class Program
         cts.Cancel();
     }
 
-    private static void NotifyExistingInstance(string? startupPath)
+    /// <summary>
+    ///  Phân tích tham số kiểu SumatraPDF: PdfLiteTool.exe [-page N] &lt;đường dẫn tệp&gt;
+    ///  (-page có thể đứng trước hoặc sau đường dẫn, dùng cho các trình soạn thảo/launcher
+    ///  bên ngoài muốn mở thẳng tới một trang cụ thể, ví dụ trình soạn LaTeX).
+    /// </summary>
+    private static (string? path, int? page) ParseOpenArgs(string[] args)
+    {
+        string? path = null;
+        int? page = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            bool isPageFlag = args[i].Equals("-page", StringComparison.OrdinalIgnoreCase)
+                || args[i].Equals("/page", StringComparison.OrdinalIgnoreCase);
+            if (isPageFlag && i + 1 < args.Length && int.TryParse(args[i + 1], out int p))
+            {
+                page = p;
+                i++;
+            }
+            else if (path == null)
+            {
+                path = args[i];
+            }
+        }
+        return (path, page);
+    }
+
+    private static void NotifyExistingInstance(string? startupPath, int? startupPage)
     {
         try
         {
@@ -50,6 +76,7 @@ static class Program
             client.Connect(1200);
             using var writer = new StreamWriter(client) { AutoFlush = true };
             writer.WriteLine(string.IsNullOrWhiteSpace(startupPath) ? "__ACTIVATE__" : startupPath);
+            writer.WriteLine(startupPage?.ToString() ?? "");
         }
         catch
         {
@@ -69,9 +96,11 @@ static class Program
                     await server.WaitForConnectionAsync(token);
                     using var reader = new StreamReader(server);
                     string? payload = await reader.ReadLineAsync(token);
+                    string? pageLine = await reader.ReadLineAsync(token);
+                    int? page = int.TryParse(pageLine, out int p) ? p : null;
                     if (!mainForm.IsDisposed && mainForm.IsHandleCreated)
                     {
-                        mainForm.BeginInvoke(() => mainForm.HandleExternalActivation(payload));
+                        mainForm.BeginInvoke(() => mainForm.HandleExternalActivation(payload, page));
                     }
                 }
                 catch (OperationCanceledException)

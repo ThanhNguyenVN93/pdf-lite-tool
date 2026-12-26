@@ -97,6 +97,7 @@ public partial class MainForm : Form, IMessageFilter
     private bool _ocrOn = false;
 
     private readonly string? _startupFilePath;
+    private int? _pendingGoToPage;
 
     // ---------------------------------------------------------------
     // Tab tài liệu (giống SumatraPDF): mỗi tệp mở trong một tab riêng.
@@ -130,9 +131,10 @@ public partial class MainForm : Form, IMessageFilter
     private readonly List<string> _recentFiles = new();
     private readonly ToolTip _toolTip = new();
 
-    public MainForm(string? startupFilePath = null)
+    public MainForm(string? startupFilePath = null, int? startupPage = null)
     {
         _startupFilePath = startupFilePath;
+        _pendingGoToPage = startupPage;
         InitializeComponent();
     }
 
@@ -789,12 +791,13 @@ public partial class MainForm : Form, IMessageFilter
             || SupportedEpubExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void HandleExternalActivation(string? payload)
+    public void HandleExternalActivation(string? payload, int? gotoPage = null)
     {
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         if (!string.IsNullOrWhiteSpace(payload) && payload != "__ACTIVATE__" && File.Exists(payload))
         {
+            _pendingGoToPage = gotoPage;
             OpenSupportedFiles(new[] { payload });
         }
     }
@@ -3207,11 +3210,15 @@ public partial class MainForm : Form, IMessageFilter
 
     private void OpenSupportedFiles(string[] files)
     {
+        int? gotoPage = _pendingGoToPage;
+        _pendingGoToPage = null;
+
         var pdfs = files.Where(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).ToArray();
         if (pdfs.Length > 0)
         {
             AppLogger.Info("OpenFile", $"Mở PDF: {string.Join(", ", pdfs)}");
             foreach (var p in pdfs) LoadDocument(p);
+            if (gotoPage is int page) NavigateToPage(page, recordHistory: false);
             return;
         }
 
