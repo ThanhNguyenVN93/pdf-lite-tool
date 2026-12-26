@@ -33,6 +33,12 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
 - **Highlight, Che thông tin (Redaction), Đóng dấu & Chữ ký**: bôi vàng Highlight trực tiếp trên trang, che đen vĩnh viễn thông tin nhạy cảm (làm phẳng trang), đóng dấu mẫu (*ĐÃ DUYỆT*, *BẢN NHÁP*, *BÍ MẬT*...), đánh số trang, và chèn ảnh chữ ký/con dấu PNG.
 - **Xử lý trang nâng cao & Chuyển đổi**: tách theo nhóm N trang, xoá trang, cắt lề (Crop), chèn trang trắng, chuẩn hoá khổ A4, so sánh 2 PDF cạnh nhau (Split View), xuất **PDF → Ảnh (PNG/JPG)**, **PDF → TXT**, **Ảnh → PDF**, **Dán ảnh Clipboard (`Ctrl+V`) → PDF**.
 - **Bảo mật & Hệ thống**: đặt mật khẩu / gỡ mật khẩu PDF đã biết mật khẩu, sửa Metadata (Tiêu đề/Tác giả/Từ khoá), và tích hợp menu chuột phải Windows (*Mở bằng PDF-lite Tool*).
+- **Trình đọc gốc EPUB/MOBI (reflow thật)**: EPUB và MOBI mở trong cửa sổ đọc riêng, render gốc không qua chuyển đổi PDF — reflow theo cỡ chữ, có mục lục (TOC), ảnh nhúng hiển thị đúng. Các MOBI dạng KF8/AZW3-only, nén HUFF/CDIC hoặc có DRM sẽ tự rơi về đường chuyển đổi PDF (có hỏi xác nhận).
+- **Mở thêm định dạng universal**: MOBI/PRC/AZW và CBZ/CBR mở được bằng cách chuyển đổi sang PDF để xem qua trình xem PDFium sẵn có.
+- **Xuất PDF → CBZ/EPUB** (chuyển đổi ngược), chọn trong menu *Chuyển đổi ▾*.
+- **Cờ dòng lệnh kiểu SumatraPDF**: `PdfLiteTool.exe -page N file.pdf` mở hoặc kích hoạt cửa sổ đang chạy và nhảy thẳng tới trang N — dùng cho công cụ bên ngoài (ví dụ forward-search từ LaTeX).
+- **Tự động tải lại khi file thay đổi từ bên ngoài**: nếu PDF đang mở bị ghi đè bởi một tiến trình khác (ví dụ biên dịch lại LaTeX), ứng dụng tự tải lại nội dung mới, giữ nguyên trang/zoom/xoay đang xem, không hỏi lại mật khẩu hay làm phiền người dùng.
+- **Chống crash khi trang PDF lỗi**: trang PDF hỏng/không render được sẽ hiện ảnh placeholder thay vì làm sập toàn bộ ứng dụng; có thêm lưới an toàn bắt lỗi toàn cục ở mức ứng dụng.
 
 ### Công nghệ sử dụng
 
@@ -43,6 +49,8 @@ A Windows desktop app (WinForms + Guna.UI2) for viewing and editing PDF files, w
 | Chỉnh sửa cấu trúc PDF (gộp/tách/trích/watermark/nén/mật khẩu/ảnh→PDF/text ẩn) | PdfSharp 6.x (giấy phép **AGPLv3**) |
 | OCR | Tesseract (.NET wrapper, dữ liệu ngôn ngữ `tessdata_fast`) |
 | Tiền xử lý ảnh OCR | OpenCvSharp4 |
+| Trình đọc EPUB/MOBI gốc | WebView2 + epub.js (BSD-2-Clause) + JSZip (MIT) |
+| Giải nén CBZ/CBR | SharpCompress |
 | Nền tảng | .NET 8, Windows x64 |
 
 ### Lưu ý giấy phép (AGPL)
@@ -89,6 +97,12 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
 - **Highlight, Redaction, Preset Stamps & Signatures**: draw yellow highlights directly on pages, permanently redact sensitive regions (flattened), apply preset stamps (*APPROVED*, *DRAFT*, *CONFIDENTIAL*...), add page numbers, and insert PNG signature/stamp images.
 - **Advanced Page Tools & Conversions**: split every N pages, delete pages, crop margins, insert blank pages, normalize to A4, side-by-side PDF comparison, **PDF → Images (PNG/JPG)**, **PDF → TXT**, **Images → PDF**, and **Clipboard Image (`Ctrl+V`) → PDF**.
 - **Security & Windows Integration**: password-protect or unlock known-password PDFs, edit PDF metadata, and register/unregister Windows Explorer right-click menu (*Open with PDF-lite Tool*).
+- **Native EPUB/MOBI reader (true reflow)**: EPUB and MOBI open in a dedicated reader window, rendered natively instead of converted to PDF — real reflow at any font size, a table of contents, and correctly displayed embedded images. KF8/AZW3-only, HUFF/CDIC-compressed, or DRM-protected MOBI files fall back to the PDF-conversion path (with a confirmation prompt).
+- **Additional universal formats**: MOBI/PRC/AZW and CBZ/CBR open by converting to PDF for viewing through the existing PDFium viewer.
+- **PDF → CBZ/EPUB export** (reverse conversion), available from the *Convert ▾* menu.
+- **Sumatra-style CLI flag**: `PdfLiteTool.exe -page N file.pdf` opens or activates the running window and jumps straight to page N — useful for external tools (e.g. LaTeX forward-search).
+- **Auto-reload on external change**: if the open PDF is overwritten by another process (e.g. a LaTeX recompile), the app silently reloads the new content while keeping the current page/zoom/rotation — no password re-prompt, no interruption.
+- **Crash hardening for corrupt pages**: a broken/unrenderable PDF page shows a placeholder image instead of bringing down the whole app, backed by an application-level safety net for unhandled errors.
 
 ### Tech stack
 
@@ -99,6 +113,8 @@ Yêu cầu: .NET 8 SDK, Windows x64 (dự án dùng thư viện native PDFium/Te
 | PDF structural editing (merge/split/extract/watermark/compress/password/images-to-PDF/invisible text) | PdfSharp 6.x (**AGPLv3** license) |
 | OCR | Tesseract (.NET wrapper, `tessdata_fast` language data) |
 | OCR image preprocessing | OpenCvSharp4 |
+| Native EPUB/MOBI reader | WebView2 + epub.js (BSD-2-Clause) + JSZip (MIT) |
+| CBZ/CBR extraction | SharpCompress |
 | Platform | .NET 8, Windows x64 |
 
 ### License note (AGPL)
