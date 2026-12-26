@@ -317,8 +317,19 @@ public partial class MainForm
 
             if (_owner._document == null) return null;
             float dpi = BaseDpi * _owner._zoom;
-            var rendered = _owner.RenderPageWithOptionalTrim(pageIndex, width, height, dpi);
-            rendered = _owner.ApplyActiveColorFilter(rendered);
+            Image rendered;
+            try
+            {
+                rendered = _owner.RenderPageWithOptionalTrim(pageIndex, width, height, dpi);
+                rendered = _owner.ApplyActiveColorFilter(rendered);
+            }
+            catch (Exception ex)
+            {
+                // Trang PDF lỗi/méo không được phép làm sập cả app đang cuộn xem —
+                // bỏ qua trang này, các trang khác vẫn xem bình thường (giống Sumatra/MuPDF).
+                AppLogger.Error("PdfRender", $"Lỗi render trang {pageIndex + 1} (cuộn liên tục)", ex);
+                return null;
+            }
 
             _pageCache[pageIndex] = rendered;
             _lruOrder.AddFirst(pageIndex);

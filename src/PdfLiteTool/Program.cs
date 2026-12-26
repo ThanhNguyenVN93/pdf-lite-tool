@@ -33,6 +33,28 @@ static class Program
             return;
         }
 
+        // Lưới an toàn cuối cùng: một lỗi không lường trước ở đâu đó (plugin, control bên thứ ba,
+        // thao tác hiếm) không được phép làm mất trắng các tab đang mở của người dùng — ghi log
+        // và báo cho người dùng biết thay vì để .NET hiện dialog "đã ngừng hoạt động" và thoát thẳng.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) =>
+        {
+            AppLogger.Error("UnhandledUi", "Lỗi không bắt được trên luồng giao diện", e.Exception);
+            try
+            {
+                MessageBox.Show(
+                    $"Đã xảy ra lỗi không mong muốn, nhưng ứng dụng sẽ tiếp tục chạy:\n{e.Exception.Message}\n\nChi tiết đã được ghi vào log.",
+                    "Lỗi",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            catch { /* không để hiện dialog lỗi cũng làm sập app */ }
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            AppLogger.Error("UnhandledNonUi", "Lỗi không bắt được ngoài luồng giao diện", e.ExceptionObject as Exception);
+        };
+
         ApplicationConfiguration.Initialize();
         var mainForm = new MainForm(startupPath, startupPage);
         using var cts = new CancellationTokenSource();
