@@ -1753,6 +1753,9 @@ public partial class MainForm : Form, IMessageFilter
                 menu.Items.Add("Markdown / JSON cho Dev & Notion...", null, (_, _) => OpenExportMarkdownJsonDialog());
                 menu.Items.Add("Trích xuất toàn bộ ảnh gốc bên trong PDF...", null, (_, _) => OpenExtractRawImagesDialog());
                 menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Truyện tranh CBZ (.cbz)...", null, (_, _) => ExportPdfToCbz());
+                menu.Items.Add("Sách EPUB (.epub)...", null, (_, _) => ExportPdfToEpub());
+                menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Làm phẳng PDF (PDF ảnh chống sửa / lỗi font)...", null, (_, _) => FlattenPdfToImagePdf());
             });
         flow.Controls.Add(_fromPdfMenuBtn);
