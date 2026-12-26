@@ -14,7 +14,7 @@
     <SelfContained>false</SelfContained>
     <Configurations>Debug;Release;Commercial</Configurations>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <!-- PdfiumViewer là package .NET Framework cũ nhưng dùng được trên net8.0-windows (chỉ là API WinForms/GDI+). -->
     <NoWarn>NU1701</NoWarn>
   </PropertyGroup>
