@@ -14,7 +14,7 @@
     <SelfContained>false</SelfContained>
     <Configurations>Debug;Release;Commercial</Configurations>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <!-- PdfiumViewer là package .NET Framework cũ nhưng dùng được trên net8.0-windows (chỉ là API WinForms/GDI+). -->
     <NoWarn>NU1701</NoWarn>
   </PropertyGroup>
@@ -26,6 +26,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="app.ico" />
+    <EmbeddedResource Include="ReaderAssets\reader.html" />
+    <EmbeddedResource Include="ReaderAssets\epub.min.js" />
+    <EmbeddedResource Include="ReaderAssets\jszip.min.js" />
     <InternalsVisibleTo Include="PdfLiteTool.Tests" />
   </ItemGroup>
 
@@ -37,6 +40,8 @@
     <PackageReference Include="PdfiumViewer.Native.x86_64.v8-xfa" Version="2018.4.8.256" Condition="'$(Platform)' != 'x86'" />
     <PackageReference Include="PdfiumViewer.Native.x86.v8-xfa" Version="2018.4.8.256" Condition="'$(Platform)' == 'x86'" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <PackageReference Include="SharpCompress" Version="1.0.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <PackageReference Include="Tesseract" Version="5.2.0" />
     <PackageReference Include="ZXing.Net" Version="*" />
   </ItemGroup>

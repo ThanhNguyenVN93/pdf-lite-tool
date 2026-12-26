@@ -216,33 +216,61 @@ public partial class MainForm
     {
         if (_document == null) return new Bitmap(1, 1);
 
-        if (!_trimMarginsMode)
+        try
         {
-            return _document.Render(pageIndex, targetWidth, targetHeight, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
-        }
+            if (!_trimMarginsMode)
+            {
+                return _document.Render(pageIndex, targetWidth, targetHeight, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
+            }
 
-        var norm = GetNormalizedContentBounds(pageIndex);
-        if (norm.Width >= 0.96f && norm.Height >= 0.96f)
+            var norm = GetNormalizedContentBounds(pageIndex);
+            if (norm.Width >= 0.96f && norm.Height >= 0.96f)
+            {
+                return _document.Render(pageIndex, targetWidth, targetHeight, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
+            }
+
+            int fullW = Math.Max(targetWidth, (int)Math.Round(targetWidth / norm.Width));
+            int fullH = Math.Max(targetHeight, (int)Math.Round(targetHeight / norm.Height));
+            float fullDpi = dpi / norm.Width;
+
+            using var fullImg = _document.Render(pageIndex, fullW, fullH, fullDpi, fullDpi, _rotation, PdfRenderFlags.Annotations);
+            int cropX = Math.Clamp((int)Math.Round(norm.X * fullImg.Width), 0, Math.Max(0, fullImg.Width - 2));
+            int cropY = Math.Clamp((int)Math.Round(norm.Y * fullImg.Height), 0, Math.Max(0, fullImg.Height - 2));
+            int cropW = Math.Clamp((int)Math.Round(norm.Width * fullImg.Width), 1, fullImg.Width - cropX);
+            int cropH = Math.Clamp((int)Math.Round(norm.Height * fullImg.Height), 1, fullImg.Height - cropY);
+
+            var cropped = new Bitmap(cropW, cropH);
+            using (var g = Graphics.FromImage(cropped))
+            {
+                g.DrawImage(fullImg, new Rectangle(0, 0, cropW, cropH), new Rectangle(cropX, cropY, cropW, cropH), GraphicsUnit.Pixel);
+            }
+            return cropped;
+        }
+        catch (Exception ex)
         {
-            return _document.Render(pageIndex, targetWidth, targetHeight, dpi, dpi, _rotation, PdfRenderFlags.Annotations);
+            // Trang PDF méo/hỏng không được phép làm sập cả app (giống cách MuPDF/Sumatra
+            // "nuốt" lỗi từng trang) — trả về ảnh báo lỗi thay vì ném exception lên UI thread.
+            AppLogger.Error("PdfRender", $"Lỗi render trang {pageIndex + 1}", ex);
+            return CreatePageErrorPlaceholder(targetWidth, targetHeight);
         }
+    }
 
-        int fullW = Math.Max(targetWidth, (int)Math.Round(targetWidth / norm.Width));
-        int fullH = Math.Max(targetHeight, (int)Math.Round(targetHeight / norm.Height));
-        float fullDpi = dpi / norm.Width;
-
-        using var fullImg = _document.Render(pageIndex, fullW, fullH, fullDpi, fullDpi, _rotation, PdfRenderFlags.Annotations);
-        int cropX = Math.Clamp((int)Math.Round(norm.X * fullImg.Width), 0, Math.Max(0, fullImg.Width - 2));
-        int cropY = Math.Clamp((int)Math.Round(norm.Y * fullImg.Height), 0, Math.Max(0, fullImg.Height - 2));
-        int cropW = Math.Clamp((int)Math.Round(norm.Width * fullImg.Width), 1, fullImg.Width - cropX);
-        int cropH = Math.Clamp((int)Math.Round(norm.Height * fullImg.Height), 1, fullImg.Height - cropY);
-
-        var cropped = new Bitmap(cropW, cropH);
-        using (var g = Graphics.FromImage(cropped))
-        {
-            g.DrawImage(fullImg, new Rectangle(0, 0, cropW, cropH), new Rectangle(cropX, cropY, cropW, cropH), GraphicsUnit.Pixel);
-        }
-        return cropped;
+    private static Bitmap CreatePageErrorPlaceholder(int width, int height)
+    {
+        int w = Math.Max(1, width);
+        int h = Math.Max(1, height);
+        var bmp = new Bitmap(w, h);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.FromArgb(245, 245, 245));
+        using var pen = new Pen(Color.FromArgb(200, 180, 180, 180), 1.5f);
+        g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+        const string msg = "Không thể hiển thị trang này";
+        using var font = new Font("Segoe UI", 10f, FontStyle.Regular);
+        var size = g.MeasureString(msg, font, Math.Max(40, w - 20));
+        var rect = new RectangleF((w - size.Width) / 2f, (h - size.Height) / 2f, size.Width, size.Height);
+        using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(msg, font, Brushes.Gray, new RectangleF(0, rect.Y, w, size.Height), fmt);
+        return bmp;
     }
 
     // ---------------------------------------------------------------

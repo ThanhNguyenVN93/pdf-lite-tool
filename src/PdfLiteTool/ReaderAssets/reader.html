@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Reader</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fdf6e3; }
+  #toolbar {
+    position: fixed; top: 0; left: 0; right: 0; height: 38px;
+    background: #2d2d30; color: #eee; display: flex; align-items: center; gap: 6px;
+    padding: 0 8px; font: 13px "Segoe UI", sans-serif; z-index: 10; box-sizing: border-box;
+  }
+  #toolbar button {
+    background: #444; color: #eee; border: 1px solid #666; border-radius: 4px;
+    padding: 4px 10px; cursor: pointer; font-size: 13px;
+  }
+  #toolbar button:hover { background: #555; }
+  #toolbar select {
+    background: #444; color: #eee; border: 1px solid #666; border-radius: 4px;
+    padding: 4px 6px; max-width: 260px;
+  }
+  #status { margin-left: auto; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #viewer { position: absolute; top: 38px; bottom: 0; left: 0; right: 0; overflow: auto; }
+  #mobiFrame { width: 100%; height: 100%; border: 0; background: #fdf6e3; }
+</style>
+<script src="jszip.min.js"></script>
+<script src="epub.min.js"></script>
+</head>
+<body>
+<div id="toolbar">
+  <button id="prev" title="Chương/trang trước">◀</button>
+  <button id="next" title="Chương/trang sau">▶</button>
+  <button id="fontDec" title="Giảm cỡ chữ">A-</button>
+  <button id="fontInc" title="Tăng cỡ chữ">A+</button>
+  <select id="toc"><option value="">Mục lục…</option></select>
+  <span id="status"></span>
+</div>
+<div id="viewer"></div>
+<script>
+  let mode = null;
+  let book = null, rendition = null;
+  let fontSize = 100;
+  let lastMobiHtml = null;
+
+  function b64ToBytes(b64) {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function post(msg) {
+    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(msg);
+  }
+
+  function setToc(items) {
+    const sel = document.getElementById('toc');
+    sel.innerHTML = '<option value="">Mục lục…</option>';
+    items.forEach(it => {
+      const opt = document.createElement('option');
+      opt.value = it.value;
+      opt.textContent = it.label;
+      sel.appendChild(opt);
+    });
+  }
+
+  function renderMobiFrame() {
+    const viewer = document.getElementById('viewer');
+    viewer.innerHTML = '';
+    const frame = document.createElement('iframe');
+    frame.id = 'mobiFrame';
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    viewer.appendChild(frame);
+    frame.srcdoc =
+      '<!doctype html><html><head><meta charset="utf-8"><style>' +
+      'body{font-family:Georgia,"Times New Roman",serif;font-size:' + fontSize + '%;' +
+      'line-height:1.6;max-width:760px;margin:24px auto;padding:0 20px 80px;' +
+      'color:#222;background:#fdf6e3}img{max-width:100%;height:auto}' +
+      '</style></head><body>' + lastMobiHtml + '</body></html>';
+    frame.onload = () => {
+      try {
+        const doc = frame.contentDocument;
+        const heads = doc.querySelectorAll('h1,h2,h3');
+        const items = [];
+        heads.forEach((h, i) => {
+          if (!h.id) h.id = 'h_' + i;
+          const label = (h.textContent || '').trim().slice(0, 60);
+          if (label) items.push({ value: h.id, label: label });
+        });
+        setToc(items);
+      } catch (e) { /* bỏ qua lỗi dựng mục lục */ }
+    };
+  }
+
+  window.loadBook = function (base64, bookMode, titleHint) {
+    mode = bookMode;
+    document.getElementById('status').textContent = titleHint || '';
+    document.getElementById('prev').style.display = mode === 'epub' ? '' : 'none';
+    document.getElementById('next').style.display = mode === 'epub' ? '' : 'none';
+
+    if (mode === 'epub') {
+      const bytes = b64ToBytes(base64);
+      book = ePub(bytes.buffer);
+      rendition = book.renderTo('viewer', {
+        width: '100%', height: '100%',
+        flow: 'scrolled-doc', allowScriptedContent: false,
+      });
+      rendition.display();
+      rendition.themes.fontSize(fontSize + '%');
+      book.loaded.navigation.then(nav => {
+        const items = [];
+        (function walk(toc) {
+          toc.forEach(item => {
+            items.push({ value: item.href, label: item.label.trim() });
+            if (item.subitems && item.subitems.length) walk(item.subitems);
+          });
+        })(nav.toc || []);
+        setToc(items);
+      }).catch(() => {});
+      book.loaded.metadata.then(meta => {
+        const title = meta.title || titleHint || '';
+        document.getElementById('status').textContent = title;
+        post({ type: 'title', title: title });
+      }).catch(() => {});
+    } else {
+      const bytes = b64ToBytes(base64);
+      lastMobiHtml = new TextDecoder('utf-8').decode(bytes);
+      renderMobiFrame();
+    }
+  };
+
+  document.getElementById('prev').onclick = () => { if (mode === 'epub' && rendition) rendition.prev(); };
+  document.getElementById('next').onclick = () => { if (mode === 'epub' && rendition) rendition.next(); };
+  document.getElementById('fontDec').onclick = () => {
+    fontSize = Math.max(50, fontSize - 10);
+    if (mode === 'epub' && rendition) rendition.themes.fontSize(fontSize + '%');
+    else if (mode === 'mobi') renderMobiFrame();
+  };
+  document.getElementById('fontInc').onclick = () => {
+    fontSize = Math.min(220, fontSize + 10);
+    if (mode === 'epub' && rendition) rendition.themes.fontSize(fontSize + '%');
+    else if (mode === 'mobi') renderMobiFrame();
+  };
+  document.getElementById('toc').onchange = (e) => {
+    const v = e.target.value;
+    if (!v) return;
+    if (mode === 'epub' && rendition) {
+      rendition.display(v);
+    } else if (mode === 'mobi') {
+      const frame = document.getElementById('mobiFrame');
+      const el = frame && frame.contentDocument && frame.contentDocument.getElementById(v);
+      if (el) el.scrollIntoView();
+    }
+  };
+  document.addEventListener('keydown', (e) => {
+    if (mode !== 'epub' || !rendition) return;
+    if (e.key === 'ArrowLeft') rendition.prev();
+    if (e.key === 'ArrowRight') rendition.next();
+  });
+</script>
+</body>
+</html>

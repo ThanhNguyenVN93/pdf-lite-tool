@@ -258,7 +258,7 @@ public partial class MainForm
                 if (_activeTabIndex >= 0 && _activeTabIndex < _tabs.Count)
                 {
                     _tabs[_activeTabIndex].FilePath = reopenedActivePath;
-                    _tabs[_activeTabIndex].Document = PdfDocument.Load(reopenedActivePath);
+                    _tabs[_activeTabIndex].Document = PdfDocument.Load(OpenPdfSharedStream(reopenedActivePath));
                     _document = _tabs[_activeTabIndex].Document;
                     _filePath = reopenedActivePath;
                     _selectedPage = Math.Clamp(savedPage, 0, Math.Max(0, _pageCount - 1));
@@ -317,7 +317,7 @@ public partial class MainForm
             if (!string.IsNullOrEmpty(reopenedActivePath) && File.Exists(reopenedActivePath) && _activeTabIndex >= 0 && _activeTabIndex < _tabs.Count)
             {
                 _tabs[_activeTabIndex].FilePath = reopenedActivePath;
-                _tabs[_activeTabIndex].Document = PdfDocument.Load(reopenedActivePath);
+                _tabs[_activeTabIndex].Document = PdfDocument.Load(OpenPdfSharedStream(reopenedActivePath));
                 _document = _tabs[_activeTabIndex].Document;
                 _filePath = reopenedActivePath;
                 _selectedPage = Math.Clamp(savedPage, 0, Math.Max(0, _pageCount - 1));

@@ -317,8 +317,19 @@ public partial class MainForm
 
             if (_owner._document == null) return null;
             float dpi = BaseDpi * _owner._zoom;
-            var rendered = _owner.RenderPageWithOptionalTrim(pageIndex, width, height, dpi);
-            rendered = _owner.ApplyActiveColorFilter(rendered);
+            Image rendered;
+            try
+            {
+                rendered = _owner.RenderPageWithOptionalTrim(pageIndex, width, height, dpi);
+                rendered = _owner.ApplyActiveColorFilter(rendered);
+            }
+            catch (Exception ex)
+            {
+                // Trang PDF lỗi/méo không được phép làm sập cả app đang cuộn xem —
+                // bỏ qua trang này, các trang khác vẫn xem bình thường (giống Sumatra/MuPDF).
+                AppLogger.Error("PdfRender", $"Lỗi render trang {pageIndex + 1} (cuộn liên tục)", ex);
+                return null;
+            }
 
             _pageCache[pageIndex] = rendered;
             _lruOrder.AddFirst(pageIndex);
@@ -859,6 +870,7 @@ public partial class MainForm
                 _thumbnailList.ScrollControlIntoView(thumb);
             }
         }
+        EnsureThumbnailsRendered();
     }
 
     // ---------------------------------------------------------------
@@ -1040,7 +1052,7 @@ public partial class MainForm
         StyleTab(_leftTabOutlineBtn, tab == LeftSidebarTab.Outline);
         StyleTab(_leftTabPinBtn, tab == LeftSidebarTab.Bookmarks);
 
-        if (tab == LeftSidebarTab.Thumbnails) _thumbnailList.BringToFront();
+        if (tab == LeftSidebarTab.Thumbnails) { _thumbnailList.BringToFront(); EnsureThumbnailsRendered(); }
         else if (tab == LeftSidebarTab.Outline) _outlinePanel.BringToFront();
         else _bookmarkPanel.BringToFront();
     }

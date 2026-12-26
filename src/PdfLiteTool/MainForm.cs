@@ -57,6 +57,7 @@ public partial class MainForm : Form, IMessageFilter
     private Guna2Panel _emptyViewerCard = null!;
 
     private FlowLayoutPanel _thumbnailList = null!;
+    private System.Windows.Forms.Timer _thumbRenderTimer = null!;
     private Label _thumbHeaderLabel = null!;
     private Label _emptyThumbLabel = null!;
     private readonly List<Guna2Panel> _thumbnails = new();
@@ -96,6 +97,7 @@ public partial class MainForm : Form, IMessageFilter
     private bool _ocrOn = false;
 
     private readonly string? _startupFilePath;
+    private int? _pendingGoToPage;
 
     // ---------------------------------------------------------------
     // Tab tài liệu (giống SumatraPDF): mỗi tệp mở trong một tab riêng.
@@ -114,6 +116,8 @@ public partial class MainForm : Form, IMessageFilter
         public readonly Dictionary<int, string> OcrTextCache = new();
         public List<PdfAnnotationItem> Annotations = new();
         public AnnotationCommandManager AnnotCmd = new();
+        public FileSystemWatcher? Watcher;
+        public System.Windows.Forms.Timer? ReloadDebounceTimer;
         public string DisplayName => Path.GetFileName(FilePath);
     }
 
@@ -129,9 +133,10 @@ public partial class MainForm : Form, IMessageFilter
     private readonly List<string> _recentFiles = new();
     private readonly ToolTip _toolTip = new();
 
-    public MainForm(string? startupFilePath = null)
+    public MainForm(string? startupFilePath = null, int? startupPage = null)
     {
         _startupFilePath = startupFilePath;
+        _pendingGoToPage = startupPage;
         InitializeComponent();
     }
 
@@ -185,7 +190,11 @@ public partial class MainForm : Form, IMessageFilter
             StopTts();
             _ttsEngine.Dispose();
             _toolTip.Dispose();
-            foreach (var tab in _tabs) tab.Document.Dispose();
+            foreach (var tab in _tabs)
+            {
+                DetachFileWatcher(tab);
+                tab.Document.Dispose();
+            }
         };
 
         Application.AddMessageFilter(this);
@@ -208,7 +217,13 @@ public partial class MainForm : Form, IMessageFilter
 
         if (!string.IsNullOrEmpty(_startupFilePath) && File.Exists(_startupFilePath))
         {
-            OpenSupportedFiles(new[] { _startupFilePath });
+            // Trì hoãn qua BeginInvoke: tại đây handle/SynchronizationContext của WinForms
+            // có thể chưa được cài đặt (vòng lặp message loop chưa chạy), khiến các converter
+            // dùng async/await (EPUB) resume sai thread sau await và lỗi "Controls created on
+            // one thread cannot be parented to a control on a different thread".
+            string startupPath = _startupFilePath;
+            _ = Handle; // ép tạo handle ngay để BeginInvoke dùng được (cũng cài đặt SynchronizationContext)
+            BeginInvoke(new Action(() => OpenSupportedFiles(new[] { startupPath })));
         }
         else
         {
@@ -706,6 +721,7 @@ public partial class MainForm : Form, IMessageFilter
         {
             AnnotationDraftStore.SaveDraft(_tabs[index].FilePath, _tabs[index].Annotations);
         }
+        DetachFileWatcher(_tabs[index]);
         _tabs[index].Document.Dispose();
         _tabs.RemoveAt(index);
 
@@ -766,6 +782,9 @@ public partial class MainForm : Form, IMessageFilter
     private static readonly string[] SupportedImageExts = { ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif" };
     private static readonly string[] SupportedTextExts = { ".txt", ".md", ".log", ".csv" };
     private static readonly string[] SupportedOfficeExts = { ".docx", ".doc", ".rtf", ".xlsx", ".xls", ".pptx", ".ppt" };
+    private static readonly string[] SupportedMobiExts = { ".mobi", ".prc", ".azw" };
+    private static readonly string[] SupportedCbzCbrExts = { ".cbz", ".cbr" };
+    private static readonly string[] SupportedEpubExts = { ".epub" };
 
     private static bool IsSupportedOpenFile(string path)
     {
@@ -773,15 +792,19 @@ public partial class MainForm : Form, IMessageFilter
         return ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
             || SupportedImageExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
             || SupportedTextExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
-            || SupportedOfficeExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
+            || SupportedOfficeExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
+            || SupportedMobiExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
+            || SupportedCbzCbrExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase))
+            || SupportedEpubExts.Any(e => e.Equals(ext, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void HandleExternalActivation(string? payload)
+    public void HandleExternalActivation(string? payload, int? gotoPage = null)
     {
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         if (!string.IsNullOrWhiteSpace(payload) && payload != "__ACTIVATE__" && File.Exists(payload))
         {
+            _pendingGoToPage = gotoPage;
             OpenSupportedFiles(new[] { payload });
         }
     }
@@ -1740,6 +1763,9 @@ public partial class MainForm : Form, IMessageFilter
                 menu.Items.Add("Markdown / JSON cho Dev & Notion...", null, (_, _) => OpenExportMarkdownJsonDialog());
                 menu.Items.Add("Trích xuất toàn bộ ảnh gốc bên trong PDF...", null, (_, _) => OpenExtractRawImagesDialog());
                 menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Truyện tranh CBZ (.cbz)...", null, (_, _) => ExportPdfToCbz());
+                menu.Items.Add("Sách EPUB (.epub)...", null, (_, _) => ExportPdfToEpub());
+                menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Làm phẳng PDF (PDF ảnh chống sửa / lỗi font)...", null, (_, _) => FlattenPdfToImagePdf());
             });
         flow.Controls.Add(_fromPdfMenuBtn);
@@ -2174,8 +2200,23 @@ public partial class MainForm : Form, IMessageFilter
             BackColor = Color.Transparent,
             Padding = new Padding(14, 4, 0, 0),
         };
-        _thumbnailList.Resize += (_, _) => UpdateThumbnailScrollbar();
+        _thumbnailList.Resize += (_, _) => { UpdateThumbnailScrollbar(); EnsureThumbnailsRendered(); };
+        _thumbnailList.Scroll += (_, _) => EnsureThumbnailsRendered();
+        // Cuộn bằng lăn chuột không phát sinh sự kiện Scroll chuẩn của WinForms,
+        // nên bắt luôn ở Paint (chạy sau mọi kiểu cuộn/resize) để không bị "trắng" thumbnail.
+        _thumbnailList.Paint += (_, _) => EnsureThumbnailsRendered();
         panel.Controls.Add(_thumbnailList);
+
+        // Lưới an toàn: các sự kiện Scroll/Paint của WinForms không phải lúc nào cũng phát sinh
+        // đáng tin cậy khi cuộn bằng lăn chuột (đặc biệt với control Guna tuỳ biến), nên dùng
+        // thêm Timer định kỳ kiểm tra để đảm bảo thumbnail không bao giờ bị "trắng" lâu dài.
+        _thumbRenderTimer = new System.Windows.Forms.Timer { Interval = 200 };
+        _thumbRenderTimer.Tick += (_, _) =>
+        {
+            if (_leftSidebarTab == LeftSidebarTab.Thumbnails && _thumbnailList.Visible)
+                EnsureThumbnailsRendered();
+        };
+        _thumbRenderTimer.Start();
 
         _emptyThumbLabel = new Label
         {
@@ -2293,6 +2334,10 @@ public partial class MainForm : Form, IMessageFilter
 
     private void RebuildThumbnails()
     {
+        // SuspendLayout/ResumeLayout: với tài liệu nhiều trang (vd. MOBI chuyển đổi hàng nghìn
+        // trang), dọn dẹp từng control một mà không gộp layout sẽ khiến panel vẽ lại liên tục,
+        // trông như đang "đóng từng trang" một cách chậm chạp.
+        _thumbnailList.SuspendLayout();
         foreach (var thumb in _thumbnails)
         {
             foreach (Control child in thumb.Controls)
@@ -2309,6 +2354,7 @@ public partial class MainForm : Form, IMessageFilter
         if (_document == null || _pageCount == 0)
         {
             _emptyThumbLabel.Visible = true;
+            _thumbnailList.ResumeLayout(false);
             return;
         }
 
@@ -2317,7 +2363,45 @@ public partial class MainForm : Form, IMessageFilter
         {
             _thumbnailList.Controls.Add(MakeThumbnail(i));
         }
+        _thumbnailList.ResumeLayout(false);
         UpdateThumbnailScrollbar();
+        _thumbnailList.PerformLayout();
+        EnsureThumbnailsRendered();
+    }
+
+    /// <summary>
+    /// Chỉ render ảnh cho các thumbnail đang (hoặc sắp) lọt vào khung nhìn của sidebar,
+    /// thay vì render toàn bộ ngay khi mở file — quan trọng với tài liệu hàng nghìn trang
+    /// (vd. truyện tranh MOBI chuyển thành PDF 1 ảnh/trang) để tránh đứng app lúc mở.
+    /// </summary>
+    private void EnsureThumbnailsRendered()
+    {
+        if (_document == null || _thumbnails.Count == 0) return;
+
+        var viewport = _thumbnailList.ClientRectangle;
+        int buffer = Math.Max(viewport.Height, 200);
+        var expanded = new Rectangle(viewport.X, viewport.Y - buffer, viewport.Width, viewport.Height + buffer * 2);
+
+        foreach (var thumb in _thumbnails)
+        {
+            // Không dùng Controls[0]: pageLabel.BringToFront() trong MakeThumbnail làm label
+            // trở thành Controls[0] (index 0 = control trên cùng z-order trong WinForms),
+            // khiến PictureBox luôn bị bỏ qua nếu giả định sai vị trí.
+            var pb = thumb.Controls.OfType<PictureBox>().FirstOrDefault();
+            if (pb == null) continue;
+            if (pb.Image != null) continue; // đã render rồi
+            if (!thumb.Bounds.IntersectsWith(expanded)) continue;
+
+            int pageNumber = (int)thumb.Tag!;
+            try
+            {
+                pb.Image = _document.Render(pageNumber - 1, thumb.Width, thumb.Height, BaseDpi, BaseDpi, false);
+            }
+            catch
+            {
+                // Bỏ qua trang lỗi, không chặn các thumbnail khác.
+            }
+        }
     }
 
     private Guna2Panel MakeThumbnail(int pageNumber)
@@ -2326,7 +2410,6 @@ public partial class MainForm : Form, IMessageFilter
         var sizePts = _document!.PageSizes[idx];
         const int thumbWidth = 136;
         int thumbHeight = Math.Max(80, (int)Math.Round(thumbWidth * (sizePts.Height / sizePts.Width)));
-        var thumbImage = _document.Render(idx, thumbWidth, thumbHeight, BaseDpi, BaseDpi, false);
 
         var thumb = new Guna2Panel
         {
@@ -2344,7 +2427,7 @@ public partial class MainForm : Form, IMessageFilter
         var picture = new PictureBox
         {
             Dock = DockStyle.Fill,
-            Image = thumbImage,
+            Image = null, // render lười: chỉ dựng khi thumbnail lọt vào khung nhìn (xem EnsureThumbnailsRendered)
             SizeMode = PictureBoxSizeMode.StretchImage,
             Cursor = Cursors.Hand,
         };
@@ -2437,7 +2520,7 @@ public partial class MainForm : Form, IMessageFilter
         };
         _emptySubtitleLabel = new Label
         {
-            Text = "Kéo thả tệp PDF, Ảnh hoặc Văn bản vào cửa sổ hoặc chọn thao tác bên dưới.",
+            Text = "Kéo thả tệp PDF, Ảnh, Văn bản, MOBI, CBZ/CBR hoặc EPUB vào cửa sổ hoặc chọn thao tác bên dưới.",
             AutoSize = false,
             Size = new Size(340, 34),
             Location = new Point(20, 124),
@@ -3124,8 +3207,8 @@ public partial class MainForm : Form, IMessageFilter
     {
         using var dlg = new OpenFileDialog
         {
-            Filter = "Tệp hỗ trợ (PDF, Office, Ảnh, Văn bản)|*.pdf;*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt;*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif;*.txt;*.md;*.log;*.csv|Tệp PDF (*.pdf)|*.pdf|Office (Word/Excel/PowerPoint)|*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt|Tệp ảnh (*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif|Văn bản (*.txt;*.md;*.log;*.csv)|*.txt;*.md;*.log;*.csv|Tất cả tệp (*.*)|*.*",
-            Title = "Mở tệp (PDF, Office, Ảnh hoặc Văn bản)",
+            Filter = "Tệp hỗ trợ (PDF, Office, Ảnh, Văn bản, MOBI, CBZ/CBR, EPUB)|*.pdf;*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt;*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif;*.txt;*.md;*.log;*.csv;*.mobi;*.prc;*.azw;*.cbz;*.cbr;*.epub|Tệp PDF (*.pdf)|*.pdf|Office (Word/Excel/PowerPoint)|*.docx;*.doc;*.rtf;*.xlsx;*.xls;*.pptx;*.ppt|Tệp ảnh (*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif)|*.jpg;*.jpeg;*.png;*.bmp;*.tif;*.tiff;*.gif|Văn bản (*.txt;*.md;*.log;*.csv)|*.txt;*.md;*.log;*.csv|Sách/Truyện MOBI (*.mobi;*.prc;*.azw)|*.mobi;*.prc;*.azw|Truyện tranh CBZ/CBR (*.cbz;*.cbr)|*.cbz;*.cbr|Sách EPUB (*.epub)|*.epub|Tất cả tệp (*.*)|*.*",
+            Title = "Mở tệp (PDF, Office, Ảnh, Văn bản, MOBI, CBZ/CBR hoặc EPUB)",
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.FileNames.Length == 0) return;
@@ -3134,11 +3217,39 @@ public partial class MainForm : Form, IMessageFilter
 
     private void OpenSupportedFiles(string[] files)
     {
+        int? gotoPage = _pendingGoToPage;
+        _pendingGoToPage = null;
+
         var pdfs = files.Where(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).ToArray();
         if (pdfs.Length > 0)
         {
             AppLogger.Info("OpenFile", $"Mở PDF: {string.Join(", ", pdfs)}");
             foreach (var p in pdfs) LoadDocument(p);
+            if (gotoPage is int page) NavigateToPage(page, recordHistory: false);
+            return;
+        }
+
+        var mobiFiles = files.Where(f => SupportedMobiExts.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (mobiFiles.Length > 0)
+        {
+            AppLogger.Info("OpenFile", $"Mở MOBI: {mobiFiles[0]}");
+            OpenMobiNative(mobiFiles[0]);
+            return;
+        }
+
+        var cbzCbrFiles = files.Where(f => SupportedCbzCbrExts.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (cbzCbrFiles.Length > 0)
+        {
+            AppLogger.Info("OpenFile", $"Mở CBZ/CBR: {cbzCbrFiles[0]}");
+            OpenCbzCbrFile(cbzCbrFiles[0]);
+            return;
+        }
+
+        var epubFiles = files.Where(f => SupportedEpubExts.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (epubFiles.Length > 0)
+        {
+            AppLogger.Info("OpenFile", $"Mở EPUB: {epubFiles[0]}");
+            OpenEpubNative(epubFiles[0]);
             return;
         }
 
@@ -3169,7 +3280,7 @@ public partial class MainForm : Form, IMessageFilter
         AppLogger.Warn("OpenFile", $"Định dạng chưa được hỗ trợ: {string.Join(", ", files)}");
         MessageBox.Show(
             this,
-            "Định dạng tệp này chưa được hỗ trợ.\nApp hỗ trợ: PDF, Word (.docx), Ảnh (JPG/PNG/BMP/TIF/GIF) và Văn bản (TXT/MD/LOG/CSV).",
+            "Định dạng tệp này chưa được hỗ trợ.\nApp hỗ trợ: PDF, Word (.docx), Ảnh (JPG/PNG/BMP/TIF/GIF), Văn bản (TXT/MD/LOG/CSV), MOBI (.mobi/.prc/.azw), CBZ/CBR và EPUB.",
             "Mở tệp",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
@@ -3205,6 +3316,7 @@ public partial class MainForm : Form, IMessageFilter
             };
             _tabs.Add(tab);
             _activeTabIndex = _tabs.Count - 1;
+            AttachFileWatcher(tab);
 
             _document = tab.Document;
             _filePath = tab.FilePath;
@@ -3251,11 +3363,20 @@ public partial class MainForm : Form, IMessageFilter
         }
     }
 
+    /// <summary>
+    /// Mở file PDF ở chế độ chia sẻ đọc/ghi/xóa (FileShare.ReadWrite | Delete) thay vì khóa độc
+    /// quyền — giống cách SumatraPDF mở file, để công cụ khác (LaTeX, script xuất PDF...) vẫn
+    /// ghi đè/xóa được file này trong lúc đang mở xem. PdfDocument sở hữu stream và tự đóng khi
+    /// Dispose().
+    /// </summary>
+    private static FileStream OpenPdfSharedStream(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
     private PdfDocument? LoadPdfWithPasswordRetry(string path)
     {
         try
         {
-            return PdfDocument.Load(path);
+            return PdfDocument.Load(OpenPdfSharedStream(path));
         }
         catch (PdfException ex) when (ex.Error == PdfError.PasswordProtected)
         {
@@ -3267,7 +3388,7 @@ public partial class MainForm : Form, IMessageFilter
 
                 try
                 {
-                    return PdfDocument.Load(path, password);
+                    return PdfDocument.Load(OpenPdfSharedStream(path), password);
                 }
                 catch (PdfException retryEx) when (retryEx.Error == PdfError.PasswordProtected)
                 {
@@ -4523,6 +4644,7 @@ public partial class MainForm : Form, IMessageFilter
         _leftPanel.Visible = open;
         _leftCollapsedRail.Visible = !open;
         CenterViewerContent();
+        if (open && _leftSidebarTab == LeftSidebarTab.Thumbnails) EnsureThumbnailsRendered();
     }
 
     private void SetRightPanelOpen(bool open)

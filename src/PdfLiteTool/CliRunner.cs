@@ -53,6 +53,7 @@ internal static class CliRunner
     public static string GetUsageText() => string.Join(Environment.NewLine, new[]
     {
         "PDF-lite Tool CLI Automation:",
+        "  PdfLiteTool.exe [-page N] <file.pdf>   (mở/kích hoạt cửa sổ hiện có, nhảy tới trang N)",
         "  PdfLiteTool.exe --merge -o <output.pdf> <input1.pdf> <input2.pdf> ...",
         "  PdfLiteTool.exe --compress <input.pdf> -o <output.pdf> [--quality 70]",
         "  PdfLiteTool.exe --watermark <input.pdf> -o <output.pdf> --text \"BẢN SAO\"",
