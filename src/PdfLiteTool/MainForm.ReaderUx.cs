@@ -859,6 +859,7 @@ public partial class MainForm
                 _thumbnailList.ScrollControlIntoView(thumb);
             }
         }
+        EnsureThumbnailsRendered();
     }
 
     // ---------------------------------------------------------------
@@ -1040,7 +1041,7 @@ public partial class MainForm
         StyleTab(_leftTabOutlineBtn, tab == LeftSidebarTab.Outline);
         StyleTab(_leftTabPinBtn, tab == LeftSidebarTab.Bookmarks);
 
-        if (tab == LeftSidebarTab.Thumbnails) _thumbnailList.BringToFront();
+        if (tab == LeftSidebarTab.Thumbnails) { _thumbnailList.BringToFront(); EnsureThumbnailsRendered(); }
         else if (tab == LeftSidebarTab.Outline) _outlinePanel.BringToFront();
         else _bookmarkPanel.BringToFront();
     }
